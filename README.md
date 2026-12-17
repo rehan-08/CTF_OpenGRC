@@ -1,64 +1,34 @@
 # openGRC
 
-openGRC is a self-hosted internal audit management application
-for Kestrel Supply Co., a fictional company.
+Audit-management app. Python 3.12, Django 5.2, PostgreSQL with pgvector, HTMX, Bootstrap 5. No JavaScript build step.
 
-## Project Overview
+Architecture: [docs/architecture.md](docs/architecture.md)
 
-The application supports the internal audit lifecycle:
+## Run locally
 
-- Audit planning
-- Risk and control management
-- Evidence collection
-- Control testing
-- Audit findings
-- Remediation tracking
-- AI-assisted audit documentation
-- Final audit reporting
+```bash
+docker run -d --name opengrc-db -p 5432:5432 \
+  -e POSTGRES_USER=opengrc -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" -e POSTGRES_DB=opengrc \
+  pgvector/pgvector:pg16
+python manage.py migrate
+python manage.py seed_demo --seed 42
+python manage.py runserver
+```
 
-AI-generated content must be reviewed and approved by an authorised
-human before it becomes an approved audit record.
+Set `POSTGRES_PASSWORD`, `SEED_USER_PASSWORD` and `DJANGO_DEBUG=1` in your shell first (see the setup notes).
 
-## Technology Stack
+## Demo logins
 
-The project is designed to use:
+Password: the value of `SEED_USER_PASSWORD`.
 
-- Frontend: Next.js and TypeScript
-- Backend: Python and FastAPI
-- Database: PostgreSQL
-- Containerisation: Docker
-- Orchestration: Docker Compose
-- AI integration: Groq API
-- CI/CD: GitHub Actions
+| Email | Organization | Role |
+|---|---|---|
+| dana.whitlock@kestrel.example | Kestrel Supply Co. | admin |
+| priya.venkat@kestrel.example | Kestrel Supply Co. | auditor |
+| lucy.brennan@kestrel.example | Kestrel Supply Co. | user |
 
-## Development Requirements
+## Tests
 
-- Docker and Docker Compose
-- Git
-- Python (backend development)
-- Node.js (frontend development)
-
-## Environment Configuration
-
-Copy `.env.example` to `.env` and configure the required
-environment variables locally.
-
-Never commit `.env` or actual API credentials.
-
-## Demo Data
-
-All demonstration data must be fictional and generated
-for Kestrel Supply Co.
-
-Use only reserved fictional email addresses under
-the `kestrel.example` domain.
-
-## Project Status
-
-Initial repository setup.
-
-## Security
-
-- Do not commit secrets or credentials.
-- Do not use real company or personal data.
-- Keep environment-specific configuration outside source control.
+```bash
+python manage.py test core
+```

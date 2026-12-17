@@ -1,54 +1,6 @@
-# Environment variables and secrets
-.env
-.env.*
-!.env.example
-
-# Python
-__pycache__/
-*.py[cod]
 .venv/
-venv/
-.pytest_cache/
-.mypy_cache/
-
-# Node.js
-node_modules/
-.next/
-out/
-dist/
-build/
-npm-debug.log*
-
-# IDE and editor
-.vscode/
-.idea/
-*.swp
-
-# Operating system
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-logs/
-
-# Test and coverage
-.coverage
-htmlcov/
-
-# Local database files
-*.sqlite
-*.sqlite3
-*.db
-
-# Uploaded evidence and generated data
-uploads/
-storage/
-data/
-
-# Docker overrides
-compose.override.yaml
-
-# Temporary files
-tmp/
-temp/
+__pycache__/
+*.pyc
+.local/
+private_media/
+.env
