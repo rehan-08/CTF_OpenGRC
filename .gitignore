@@ -52,3 +52,7 @@ compose.override.yaml
 # Temporary files
 tmp/
 temp/
+
+# openGRC: generated demo files and the answer key (never commit)
+.local/
+private_media/

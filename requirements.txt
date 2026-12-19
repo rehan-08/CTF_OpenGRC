@@ -1,0 +1,6 @@
+Django==5.2.17
+psycopg[binary]==3.2.13
+argon2-cffi==23.1.0
+Faker==37.12.0
+django-q2==1.11.1
+django-picklefield==3.4.0

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Controls{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">Controls</h1>
+<table class="table table-sm bg-white">
+  <thead><tr><th>Code</th><th>Title</th><th>Owner</th></tr></thead>
+  <tbody>
+  {% for c in controls %}
+    <tr>
+      <td><a href="{% url 'controls:detail' c.pk %}">{{ c.code }}</a></td>
+      <td>{{ c.title }}</td>
+      <td>{{ c.owner.email|default:"unassigned" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="3">No controls to show.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

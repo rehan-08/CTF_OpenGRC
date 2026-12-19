@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Invite a user{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">Invite a user</h1>
+{% if link %}
+  <div class="alert alert-success">
+    Invite sent to {{ invited }}. The link is also shown here once:
+    <code class="d-block text-break mt-2">{{ link }}</code>
+  </div>
+{% endif %}
+<form method="post" class="col-md-5">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button class="btn btn-primary">Send invite</button>
+</form>
+{% endblock %}

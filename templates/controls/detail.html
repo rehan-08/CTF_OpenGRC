@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}{{ control.code }}{% endblock %}
+{% block content %}
+<a href="{% url 'controls:list' %}">&larr; Controls</a>
+<h1 class="h4 mt-2">{{ control.code }} {{ control.title }}</h1>
+<p class="text-muted">Project: {{ control.project.name }} | Owner: {{ control.owner.email|default:"unassigned" }}</p>
+{% endblock %}
