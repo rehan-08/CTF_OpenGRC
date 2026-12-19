@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from core import seeding
-from core.models import Control, Evidence, Organization, Project, User
+from core.models import Action, Control, Evidence, Invite, Organization, Project, User
 
 TIME_BUDGET_SECONDS = 120
 
@@ -62,6 +62,8 @@ def _wipe_demo_data():
         if item.file:
             item.file.delete(save=False)
     evidence.delete()
+    Action.all_objects.filter(organization__in=orgs).delete()
+    Invite.all_objects.filter(organization__in=orgs).delete()
     Control.all_objects.filter(organization__in=orgs).delete()
     Project.all_objects.filter(organization__in=orgs).delete()
     User.objects.filter(organization__in=orgs).delete()

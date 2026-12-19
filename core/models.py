@@ -1,8 +1,4 @@
-"""Shared models and the organization-filter helper (KAN-59).
-
-Every business model inherits OrgScopedModel. Views must read rows through
-Model.objects.for_org(organization). Soft-deleted rows are hidden by default.
-"""
+"""Shared models (KAN-59, KAN-62, KAN-63). Every business model is scoped to an organization."""
 import uuid
 
 from django.contrib.auth.models import AbstractUser
@@ -24,12 +20,22 @@ class Organization(models.Model):
 class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = "admin", "Admin"
+        PROJECT_MANAGER = "project_manager", "Project Manager"
         AUDITOR = "auditor", "Auditor"
-        USER = "user", "User"
+        VIEWER = "viewer", "Viewer"
+        BUSINESS_USER = "business_user", "Business User"
 
     email = models.EmailField(unique=True)
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="users")
-    role = models.CharField(max_length=20, choices=Role.choices, default=Role.USER)
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.BUSINESS_USER)
+    # Lockout (KAN-62): 5 failures within 15 minutes lock the account for 15 minutes.
+    failed_login_count = models.PositiveSmallIntegerField(default=0)
+    first_failed_at = models.DateTimeField(null=True, blank=True)
+    locked_until = models.DateTimeField(null=True, blank=True)
+
+    def is_locked(self, now=None):
+        now = now or timezone.now()
+        return self.locked_until is not None and self.locked_until > now
 
 
 class OrgQuerySet(models.QuerySet):
@@ -133,3 +139,40 @@ class Evidence(OrgScopedModel):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class Invite(OrgScopedModel):
+    """Admin invite (KAN-62). Only the SHA-256 hash of the link token is stored."""
+
+    email = models.EmailField(max_length=254)
+    role = models.CharField(max_length=20, choices=User.Role.choices)
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="invites_sent")
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def is_usable(self, now=None):
+        now = now or timezone.now()
+        return self.accepted_at is None and self.expires_at > now
+
+
+class Action(OrgScopedModel):
+    """An action assigned to an owner. Drives the reminder emails (KAN-61)."""
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        DONE = "DONE", "Done"
+
+    control = models.ForeignKey(
+        Control, on_delete=models.PROTECT, null=True, blank=True, related_name="actions"
+    )
+    owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="owned_actions")
+    title = models.CharField(max_length=200)
+    due_date = models.DateField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+
+    class Meta:
+        ordering = ["due_date"]

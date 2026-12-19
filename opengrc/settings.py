@@ -22,7 +22,11 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django_q",
     "core",
+    "accounts",
+    "controls",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -79,15 +83,33 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
 ]
 
+# Sessions (KAN-62). No JWT: the session is renewed on every request and
+# expires after 12 hours without activity.
 SESSION_COOKIE_AGE = 12 * 60 * 60
+SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+LOGIN_URL = "accounts:login"
+LOGIN_REDIRECT_URL = "controls:list"
 
+# Email goes only to the local test inbox (Mailpit). Never a real server.
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "1025"))
+EMAIL_USE_TLS = False
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "openGRC <no-reply@opengrc.example>")
+
+# Background jobs (KAN-67): django-q2 with the PostgreSQL ORM as broker.
+Q_CLUSTER = {
+    "name": "opengrc",
+    "workers": 2,
+    "timeout": 60,
+    "retry": 120,
+    "orm": "default",
+    "save_limit": 200,
+}
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
@@ -95,6 +117,7 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+STATICFILES_DIRS = [BASE_DIR / "static"]
 MEDIA_ROOT = BASE_DIR / "private_media"  # not served by any URL route
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

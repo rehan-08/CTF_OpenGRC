@@ -35,15 +35,15 @@ BLUE_HERON_PROJECT = "FY2026 Accounts Payable Controls Review"
 
 KESTREL_PEOPLE = [
     ("Dana", "Whitlock", "admin"),
-    ("Marcus", "Oyelaran", "auditor"),
+    ("Marcus", "Oyelaran", "project_manager"),
     ("Priya", "Venkat", "auditor"),
     ("Tom", "Reyes", "auditor"),
-    ("Raj", "Malhotra", "user"),
-    ("Lucy", "Brennan", "user"),
-    ("Helen", "Garside", "user"),
-    ("Kwame", "Asante", "user"),
-    ("Sofia", "Lindqvist", "user"),
-    ("Ben", "Hartley", "user"),
+    ("Raj", "Malhotra", "business_user"),
+    ("Lucy", "Brennan", "business_user"),
+    ("Helen", "Garside", "business_user"),
+    ("Kwame", "Asante", "business_user"),
+    ("Sofia", "Lindqvist", "business_user"),
+    ("Ben", "Hartley", "viewer"),
 ]
 
 KESTREL_CONTROLS = [
@@ -247,7 +247,7 @@ def build_plan(seed: int = DEFAULT_SEED) -> SeedPlan:
 
     bh_people = [
         (fake.first_name(), fake.last_name(), "admin"),
-        (fake.first_name(), fake.last_name(), "user"),
+        (fake.first_name(), fake.last_name(), "business_user"),
     ]
     blue_heron = _build_org(
         fake,

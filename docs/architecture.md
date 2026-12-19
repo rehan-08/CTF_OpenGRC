@@ -28,21 +28,6 @@ Out of scope now: control testing, issues, remediation, reports and the seven AI
 | Password hashing | Django's Argon2 hasher (argon2-cffi) |
 | Logs | JSON to stdout, request ID on every line |
 
-### Replaced or removed from the earlier design
-
-| Earlier design | Now |
-|---|---|
-| FastAPI, REST, JWT, refresh-token rotation | Django views, session sign-in |
-| SQLAlchemy, Alembic, db.py | Django ORM and migrations |
-| MinIO | Django file storage (private directory) |
-| RabbitMQ, outbox table | django-q2 |
-| ClamAV, Tika | Python checks: content-signature type detection, strict CSV parse, size cap. No malware engine in this build (decision D-3) |
-| HMAC-signed third-party clients | Removed. Not required |
-| Pepper keyring, AES field encryption | Removed. Argon2 with per-user salt only |
-| Bloom filter, nginx tiers, protective mode | Removed. Simple login throttling (Section 5) |
-| OpenTelemetry, Prometheus, Loki, Tempo | JSON logs and a `/healthz` view |
-| Separate api and worker deployables | One Django project. A `qcluster` process runs jobs |
-
 ## 3. Structure
 
 One Django project, `opengrc`, with these apps:
@@ -72,13 +57,22 @@ Soft delete: deleting sets `deleted_at`. The default manager hides deleted rows.
 
 ## 5. Accounts and roles
 
-- **Sign-in:** Django sessions. The session cookie is HttpOnly, Secure and SameSite=Lax. Idle timeout 12 hours.
-- **Passwords:** Argon2 hashing. 12 to 128 characters, Django's common-password validator. No composition rules.
-- **Verification:** Required before the first sign-in. A one-time link from Django's token generator, valid 60 minutes.
-- **Password reset:** Same token generator, 60 minutes, single use. A reset revokes every existing session for that user.
-- **Login throttling:** Failed attempts are counted in Django's cache per email and per IP. Five failures in 15 minutes lock the account for 15 minutes. Unknown emails and wrong passwords get the same message.
-- **Roles:** admin, auditor, user. Checked on every view from the database. Auditors and admins see all controls. Users see controls they own. Another organization's object returns 404.
-- **Last admin:** The last active admin cannot be demoted or deactivated.
+- **Sign-in:** email and password with Django's built-in authentication and sessions. No JWT and no SSO. Sessions expire after 12 hours of inactivity and are renewed on each request. Logout is `POST /logout/` only.
+- **Lockout:** five failed attempts within 15 minutes lock the account for 15 minutes. A locked account, an unknown email and a wrong password all return the same message.
+- **Deactivated users:** cannot sign in. Their rows and history are kept.
+- **Invites:** an admin invites a user by email. The link is single use, expires after 7 days, and only its SHA-256 hash is stored. The link is also shown on screen once. The email is sent by the django-q2 worker to the local test inbox (Mailpit).
+- **Roles:** admin, project_manager, auditor, viewer, business_user. Every view checks the role on the server. A signed-in user with the wrong role gets 403. A record from another organization gets 404.
+- **Reminders:** a daily django-q2 job emails each owner about open actions due within 7 days and about overdue ones. Action assignments send an email through `notifications.services.assign_action`.
+
+| Role | Controls it can see | Invite users |
+|---|---|---|
+| admin | all in its organization | yes |
+| project_manager | all in its organization | no |
+| auditor | all in its organization | no |
+| viewer | all in its organization | no |
+| business_user | only controls it owns | no |
+
+Not built yet: the sign-off rule (nobody signs as reviewer on work they signed as preparer), password reset and email verification (optional in the spec).
 
 ## 6. Security controls
 
@@ -145,7 +139,7 @@ Docker Compose services:
 - `qcluster`: django-q2 worker, same image as `web`
 - `mailpit`: local email inbox, SMTP on port 1025, web UI on port 8025
 
-Migrations run before `web` starts. Setup is `docker compose up`, then `python manage.py seed_demo --seed 42`.
+Migrations run before `web` starts. Setup steps are in README.md (a Docker Compose file is planned). Locally, run `python manage.py seed_demo --seed 42`.
 
 ## 12. Open decisions
 
