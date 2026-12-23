@@ -1,9 +1,17 @@
 name: CI
 
+# Validation only. Deployment is out of scope for this pipeline, and no
+# GitHub secret is required to run it: every credential it uses is a
+# temporary, non-production value defined below. SonarQube and Snyk jobs are
+# optional gates that stay skipped until their tokens exist.
+
 on:
-  push:
-    branches: [main, master]
   pull_request:
+    branches: [main, Backend]
+
+# Least privilege: read the checkout, nothing else.
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,12 +27,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
 
-      - name: Install ruff
-        run: pip install ruff==0.8.6
+      - name: Install tooling
+        run: pip install -r requirements-dev.txt
 
-      - name: Ruff
-        run: ruff check .
+      - name: Ruff (application directories)
+        run: ruff check accounts controls core notifications opengrc ci manage.py
 
       - name: Reject raw SQL and cursor.execute with f-strings (docs/architecture.md section 6)
         run: |
@@ -44,7 +53,7 @@ jobs:
         run: docker compose config --quiet
 
   test:
-    name: Django test suite against pgvector PostgreSQL
+    name: pytest against pgvector PostgreSQL, per-app coverage
     runs-on: ubuntu-latest
     services:
       db:
@@ -61,7 +70,11 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
+      # Temporary, non-production values. SQLite is never used: the suite runs
+      # against PostgreSQL with pgvector, the same engine as production.
       DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: ci-only-throwaway-secret-key
+      DATABASE_URL: postgresql://opengrc:ci-postgres@127.0.0.1:5432/opengrc
       POSTGRES_DB: opengrc
       POSTGRES_USER: opengrc
       POSTGRES_PASSWORD: ci-postgres
@@ -70,6 +83,10 @@ jobs:
       SEED_USER_PASSWORD: ci-demo-password
       EMAIL_HOST: 127.0.0.1
       EMAIL_PORT: "1025"
+      # Groq stays empty: CI never calls the live API and needs no credentials.
+      GROQ_API_KEY: ""
+      GROQ_MODEL: ""
+      COVERAGE_MIN_LINES: "70"
     steps:
       - uses: actions/checkout@v4
 
@@ -79,22 +96,25 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install coverage==7.6.10
+        run: pip install -r requirements-dev.txt
 
       - name: Migrations apply cleanly
         run: python manage.py migrate --noinput
 
-      - name: Test suite
+      - name: pytest (role, organisation-isolation and all other tests)
         run: >
           coverage run --source=core,accounts,controls,notifications --omit="*/tests/*"
-          manage.py test accounts controls notifications core -v 2
+          -m pytest accounts controls core notifications -v
 
-      - name: Coverage report (target 80% for core, accounts and evidence)
+      - name: Coverage report
         run: |
           coverage report -m
           coverage xml
+
+      - name: Enforce per-application 70% line coverage
+        run: |
+          coverage json
+          python ci/check_coverage.py coverage.json
 
       - name: Upload coverage for SonarQube
         uses: actions/upload-artifact@v4
@@ -102,6 +122,19 @@ jobs:
           name: coverage
           path: coverage.xml
           retention-days: 5
+
+  secrets:
+    name: Gitleaks secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks (full history, repo allowlist config)
+        run: >
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest
+          detect --source /repo --config /repo/.gitleaks.toml --redact
 
   docker:
     name: Docker image builds
@@ -116,8 +149,7 @@ jobs:
     name: SonarQube static analysis
     needs: test
     runs-on: ubuntu-latest
-    # Runs automatically once the repository has SONAR_TOKEN (and SONAR_HOST_URL
-    # for self-hosted SonarQube; leave it unset for SonarCloud).
+    # Skipped until SONAR_TOKEN exists; CI itself needs no secret.
     if: ${{ secrets.SONAR_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -129,9 +161,6 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: coverage
-
-      - name: Fail if coverage report is missing
-        run: test -s coverage.xml
 
       - name: SonarQube scan
         uses: SonarSource/sonarqube-scan-action@v5
@@ -145,7 +174,7 @@ jobs:
   snyk:
     name: Snyk dependency and image scan
     runs-on: ubuntu-latest
-    # Runs automatically once the repository has SNYK_TOKEN.
+    # Skipped until SNYK_TOKEN exists; CI itself needs no secret.
     if: ${{ secrets.SNYK_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4

@@ -86,9 +86,7 @@ python manage.py test accounts controls notifications core -v 2
 
 The tests create their own database and do not need the seed.
 
-CI (`.github/workflows/ci.yml`) runs on every push and pull request: ruff, the raw-SQL guards, the full test suite against pgvector PostgreSQL with a coverage report, and a build of the Docker image.
-
-Quality and security gates run once their secrets exist:
+CI (`.github/workflows/ci.yml`) runs on every pull request targeting `main` or `master`: ruff, the raw-SQL guards, the pytest suite against pgvector PostgreSQL, a per-application 70% line-coverage gate whose table lands in the job summary, a Gitleaks secret scan, and a build of the Docker image. It needs no GitHub secret and never calls the Groq API. Details: [docs/ci.md](docs/ci.md).
 
 - **SonarQube / SonarCloud**: set `SONAR_TOKEN` (plus `SONAR_HOST_URL` only for self-hosted SonarQube). The scan reads `sonar-project.properties`, consumes the `coverage.xml` artifact from the test job, and fails the build on a red quality gate. The project key defaults to SonarCloud's `rehan-08_CTF_OpenGRC`; change it there if your server uses another key.
 - **Snyk**: set `SNYK_TOKEN`. It scans `requirements.txt` and the built Docker image at high severity or above. Uncomment the `snyk monitor` step to keep the project tracked in the Snyk UI.

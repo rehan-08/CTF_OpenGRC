@@ -12,3 +12,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Generated migrations are owned by Django, not by us.
 "*/migrations/*" = ["I001"]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "opengrc.settings"
+python_files = ["test_*.py"]
+# Fail loudly on data-draining typos in assertions.
+filterwarnings = ["error::RuntimeWarning"]

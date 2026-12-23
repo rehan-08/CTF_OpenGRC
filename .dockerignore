@@ -27,3 +27,9 @@ compose.override.yaml
 Dockerfile
 .dockerignore
 compose.yaml
+# CI-only tooling and workflow definitions
+.github
+ci
+requirements-dev.txt
+coverage.xml
+.coverage
