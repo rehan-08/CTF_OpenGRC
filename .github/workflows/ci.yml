@@ -6,8 +6,12 @@ name: CI
 # optional gates that stay skipped until their tokens exist.
 
 on:
+  # Pull requests into these branches are the required trigger; pushes to the
+  # working branches give the same validation without opening a PR.
   pull_request:
     branches: [main, Backend]
+  push:
+    branches: [Backend, main, master]
 
 # Least privilege: read the checkout, nothing else.
 permissions:

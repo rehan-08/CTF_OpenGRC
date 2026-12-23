@@ -1,6 +1,6 @@
 # CI workflow
 
-The pipeline lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It runs on every pull request targeting `main` or `master`, uses Python 3.12, and runs with `permissions: contents: read` only. Validation only: nothing deploys, and no GitHub secret is required to run it. Any failed step fails the workflow.
+The pipeline lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). It runs on every pull request targeting `main` or `Backend` and on every push to `Backend`, `main` and `master`, uses Python 3.12, and runs with `permissions: contents: read` only. Validation only: nothing deploys, and no GitHub secret is required to run it. Any failed step fails the workflow.
 
 ## Jobs and checks
 
