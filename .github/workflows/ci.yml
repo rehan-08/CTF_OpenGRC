@@ -149,8 +149,8 @@ jobs:
     name: SonarQube static analysis
     needs: test
     runs-on: ubuntu-latest
-    # Skipped until SONAR_TOKEN exists; CI itself needs no secret.
-    if: ${{ secrets.SONAR_TOKEN != '' }}
+    # The scan step stays skipped until SONAR_TOKEN exists; CI itself needs
+    # no secret.
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,6 +163,7 @@ jobs:
           name: coverage
 
       - name: SonarQube scan
+        if: ${{ secrets.SONAR_TOKEN != '' }}
         uses: SonarSource/sonarqube-scan-action@v5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -171,11 +172,15 @@ jobs:
           args: >
             -Dsonar.qualitygate.wait=true
 
+      - name: Note skipped SonarQube scan
+        if: ${{ secrets.SONAR_TOKEN == '' }}
+        run: echo "SONAR_TOKEN is not configured; skipping the SonarQube scan."
+
   snyk:
     name: Snyk dependency and image scan
     runs-on: ubuntu-latest
-    # Skipped until SNYK_TOKEN exists; CI itself needs no secret.
-    if: ${{ secrets.SNYK_TOKEN != '' }}
+    # The scan steps stay skipped until SNYK_TOKEN exists; CI itself needs
+    # no secret.
     steps:
       - uses: actions/checkout@v4
 
@@ -187,6 +192,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Snyk test (Python dependencies)
+        if: ${{ secrets.SNYK_TOKEN != '' }}
         uses: snyk/actions/python@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -194,15 +200,21 @@ jobs:
           args: --severity-threshold=high --file=requirements.txt
 
       - name: Build the compose image
+        if: ${{ secrets.SNYK_TOKEN != '' }}
         run: docker build -t opengrc:ci .
 
       - name: Snyk test (Docker image)
+        if: ${{ secrets.SNYK_TOKEN != '' }}
         uses: snyk/actions/docker@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
         with:
           image: opengrc:ci
           args: --file=Dockerfile --severity-threshold=high
+
+      - name: Note skipped Snyk scan
+        if: ${{ secrets.SNYK_TOKEN == '' }}
+        run: echo "SNYK_TOKEN is not configured; skipping the Snyk scans."
 
       # Continuous monitoring in the Snyk UI; uncomment when you want the
       # project tracked between builds.
