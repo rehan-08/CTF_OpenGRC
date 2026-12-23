@@ -152,6 +152,17 @@ jobs:
     # The scan step stays skipped until SONAR_TOKEN exists; CI itself needs
     # no secret.
     steps:
+      - name: Is SonarQube configured?
+        id: sonar_gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
         with:
           # Full history: SonarQube needs it for new-code detection and blame.
@@ -163,7 +174,7 @@ jobs:
           name: coverage
 
       - name: SonarQube scan
-        if: ${{ secrets.SONAR_TOKEN != '' }}
+        if: steps.sonar_gate.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@v5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -173,7 +184,7 @@ jobs:
             -Dsonar.qualitygate.wait=true
 
       - name: Note skipped SonarQube scan
-        if: ${{ secrets.SONAR_TOKEN == '' }}
+        if: steps.sonar_gate.outputs.enabled != 'true'
         run: echo "SONAR_TOKEN is not configured; skipping the SonarQube scan."
 
   snyk:
@@ -182,6 +193,17 @@ jobs:
     # The scan steps stay skipped until SNYK_TOKEN exists; CI itself needs
     # no secret.
     steps:
+      - name: Is Snyk configured?
+        id: snyk_gate
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          if [ -n "$SNYK_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
@@ -189,10 +211,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies for resolution
+        if: steps.snyk_gate.outputs.enabled == 'true'
         run: pip install -r requirements.txt
 
       - name: Snyk test (Python dependencies)
-        if: ${{ secrets.SNYK_TOKEN != '' }}
+        if: steps.snyk_gate.outputs.enabled == 'true'
         uses: snyk/actions/python@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -200,11 +223,11 @@ jobs:
           args: --severity-threshold=high --file=requirements.txt
 
       - name: Build the compose image
-        if: ${{ secrets.SNYK_TOKEN != '' }}
+        if: steps.snyk_gate.outputs.enabled == 'true'
         run: docker build -t opengrc:ci .
 
       - name: Snyk test (Docker image)
-        if: ${{ secrets.SNYK_TOKEN != '' }}
+        if: steps.snyk_gate.outputs.enabled == 'true'
         uses: snyk/actions/docker@master
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
@@ -213,7 +236,7 @@ jobs:
           args: --file=Dockerfile --severity-threshold=high
 
       - name: Note skipped Snyk scan
-        if: ${{ secrets.SNYK_TOKEN == '' }}
+        if: steps.snyk_gate.outputs.enabled != 'true'
         run: echo "SNYK_TOKEN is not configured; skipping the Snyk scans."
 
       # Continuous monitoring in the Snyk UI; uncomment when you want the
