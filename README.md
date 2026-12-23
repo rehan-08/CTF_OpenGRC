@@ -22,7 +22,22 @@ export SEED_USER_PASSWORD='demo-password-change-me-123'
 
 `SEED_USER_PASSWORD` is the password for every demo login. The seed refuses to run without it. Never commit real passwords.
 
-## 2. Start the database and the local mail inbox
+## 2. Start the database, mail inbox, app and worker (Docker Compose)
+
+```bash
+cp .env.example .env   # then set POSTGRES_PASSWORD and SEED_USER_PASSWORD
+docker compose up -d --build
+docker compose --profile seed run --rm seed   # demo data, safe to rerun
+```
+
+The stack (see `compose.yaml`): `web` (gunicorn on http://127.0.0.1:8000/), `db` (pgvector/pgvector:pg16), `qcluster` (django-q2 worker), `mailpit` (inbox at http://localhost:8025, SMTP on 1025). Migrations and `collectstatic` run before `web` starts; `seed` loads the demo data and the reminder schedule on demand.
+
+Mailpit's inbox is at http://localhost:8025. It is the only mail destination.
+
+To run only the containers for local Python development (steps 3-5 below), keep the environment from step 1 but set `POSTGRES_HOST=localhost` and `EMAIL_HOST=localhost`.
+
+<details>
+<summary>Plain docker commands (equivalent, no Compose)</summary>
 
 ```bash
 docker rm -f opengrc-db 2>/dev/null
@@ -34,7 +49,7 @@ docker run -d --name mailpit -p 8025:8025 -p 1025:1025 axllent/mailpit
 sleep 5
 ```
 
-Mailpit's inbox is at http://localhost:8025. It is the only mail destination.
+</details>
 
 ## 3. Virtual environment
 
@@ -71,6 +86,13 @@ python manage.py test accounts controls notifications core -v 2
 
 The tests create their own database and do not need the seed.
 
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: ruff, the raw-SQL guards, the full test suite against pgvector PostgreSQL with a coverage report, and a build of the Docker image.
+
+Quality and security gates run once their secrets exist:
+
+- **SonarQube / SonarCloud**: set `SONAR_TOKEN` (plus `SONAR_HOST_URL` only for self-hosted SonarQube). The scan reads `sonar-project.properties`, consumes the `coverage.xml` artifact from the test job, and fails the build on a red quality gate. The project key defaults to SonarCloud's `rehan-08_CTF_OpenGRC`; change it there if your server uses another key.
+- **Snyk**: set `SNYK_TOKEN`. It scans `requirements.txt` and the built Docker image at high severity or above. Uncomment the `snyk monitor` step to keep the project tracked in the Snyk UI.
+
 ## Demo logins
 
 Password: the value of `SEED_USER_PASSWORD`.
@@ -87,6 +109,5 @@ Sign in at http://127.0.0.1:8000/login/. Admins can invite users at `/invites/ne
 
 ## Not built yet
 
-- Docker Compose file (one command for the whole stack)
 - Sign-off rule: nobody signs as reviewer on work they signed as preparer
 - Password reset and email verification (optional in the spec)

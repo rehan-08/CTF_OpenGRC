@@ -1,0 +1,93 @@
+name: opengrc
+
+# One command for the whole stack (docs/architecture.md section 11):
+#   web        gunicorn serving Django
+#   db         PostgreSQL with pgvector
+#   qcluster   django-q2 worker, same image as web
+#   mailpit    local email inbox (SMTP 1025, UI 8025)
+#   seed       one-shot demo data loader (profile "seed")
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-opengrc}
+      POSTGRES_USER: ${POSTGRES_USER:-opengrc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opengrc} -d ${POSTGRES_DB:-opengrc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    build: .
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             exec gunicorn opengrc.wsgi:application --bind 0.0.0.0:8000 --workers 3 --access-logfile -"
+    environment: &app-env
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-1}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-opengrc}
+      POSTGRES_USER: ${POSTGRES_USER:-opengrc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      EMAIL_HOST: mailpit
+      EMAIL_PORT: "1025"
+    volumes:
+      - ./private_media:/app/private_media
+      - ./.local:/app/.local
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  qcluster:
+    build: .
+    command: >
+      sh -c "until python manage.py migrate --check >/dev/null 2>&1; do echo 'waiting for migrations'; sleep 2; done &&
+             exec python manage.py qcluster"
+    environment: *app-env
+    volumes:
+      - ./private_media:/app/private_media
+      - ./.local:/app/.local
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "127.0.0.1:8026:8025"
+      - "127.0.0.1:1025:1025"
+    restart: unless-stopped
+
+  seed:
+    build: .
+    profiles: ["seed"]
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py seed_demo --seed 42 &&
+             python manage.py schedule_reminders"
+    environment: *app-env
+    volumes:
+      - ./private_media:/app/private_media
+      - ./.local:/app/.local
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

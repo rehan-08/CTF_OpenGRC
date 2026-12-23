@@ -1,0 +1,185 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff and raw-SQL guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff==0.8.6
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Reject raw SQL and cursor.execute with f-strings (docs/architecture.md section 6)
+        run: |
+          set -eu
+          if grep -rn "\.raw(" --include="*.py" .; then
+            echo "::error::.raw() is not allowed; use the ORM."
+            exit 1
+          fi
+          if grep -rnE "cursor\.execute\(f['\"]" --include="*.py" .; then
+            echo "::error::cursor.execute with an f-string is not allowed."
+            exit 1
+          fi
+
+      - name: Validate compose file
+        env:
+          POSTGRES_PASSWORD: ci-compose-config
+        run: docker compose config --quiet
+
+  test:
+    name: Django test suite against pgvector PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: opengrc
+          POSTGRES_PASSWORD: ci-postgres
+          POSTGRES_DB: opengrc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opengrc -d opengrc"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DJANGO_DEBUG: "1"
+      POSTGRES_DB: opengrc
+      POSTGRES_USER: opengrc
+      POSTGRES_PASSWORD: ci-postgres
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "5432"
+      SEED_USER_PASSWORD: ci-demo-password
+      EMAIL_HOST: 127.0.0.1
+      EMAIL_PORT: "1025"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install coverage==7.6.10
+
+      - name: Migrations apply cleanly
+        run: python manage.py migrate --noinput
+
+      - name: Test suite
+        run: >
+          coverage run --source=core,accounts,controls,notifications --omit="*/tests/*"
+          manage.py test accounts controls notifications core -v 2
+
+      - name: Coverage report (target 80% for core, accounts and evidence)
+        run: |
+          coverage report -m
+          coverage xml
+
+      - name: Upload coverage for SonarQube
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+          retention-days: 5
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the compose image
+        run: docker build -t opengrc:ci .
+
+  sonar:
+    name: SonarQube static analysis
+    needs: test
+    runs-on: ubuntu-latest
+    # Runs automatically once the repository has SONAR_TOKEN (and SONAR_HOST_URL
+    # for self-hosted SonarQube; leave it unset for SonarCloud).
+    if: ${{ secrets.SONAR_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: SonarQube needs it for new-code detection and blame.
+          fetch-depth: 0
+
+      - name: Download coverage report
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage
+
+      - name: Fail if coverage report is missing
+        run: test -s coverage.xml
+
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+
+  snyk:
+    name: Snyk dependency and image scan
+    runs-on: ubuntu-latest
+    # Runs automatically once the repository has SNYK_TOKEN.
+    if: ${{ secrets.SNYK_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies for resolution
+        run: pip install -r requirements.txt
+
+      - name: Snyk test (Python dependencies)
+        uses: snyk/actions/python@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high --file=requirements.txt
+
+      - name: Build the compose image
+        run: docker build -t opengrc:ci .
+
+      - name: Snyk test (Docker image)
+        uses: snyk/actions/docker@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          image: opengrc:ci
+          args: --file=Dockerfile --severity-threshold=high
+
+      # Continuous monitoring in the Snyk UI; uncomment when you want the
+      # project tracked between builds.
+      # - name: Snyk monitor
+      #   uses: snyk/actions/python@master
+      #   env:
+      #     SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+      #   with:
+      #     args: --file=requirements.txt --org=rehan-08
