@@ -1,11 +1,11 @@
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.hashers import make_password
+from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from django.db import transaction
 from django_q.tasks import async_task
 
 from accounts.forms import AcceptInviteForm, InviteForm, LoginForm

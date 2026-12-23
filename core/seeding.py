@@ -197,7 +197,8 @@ def _to_csv(rows: list[dict]) -> bytes:
 
 
 def _build_org(fake, *, slug, name, domain, project_name, people, controls) -> OrganizationSpec:
-    users = tuple(UserSpec(_email(f, l, domain), f, l, role) for f, l, role in people)
+    users = tuple(UserSpec(_email(first, last, domain), first, last, role)
+                  for first, last, role in people)
     email_by_name = {(u.first_name, u.last_name): u.email for u in users}
     staff = [f"{u.first_name} {u.last_name}" for u in users]
 
