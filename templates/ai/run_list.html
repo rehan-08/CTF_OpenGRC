@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}AI run log{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">AI run log</h1>
+<form method="get" class="row g-2 mb-3">
+  <div class="col-auto">
+    <select name="feature" class="form-select form-select-sm" aria-label="Feature">
+      <option value="">All features</option>
+      {% for value, label in features %}
+      <option value="{{ value }}"{% if value == feature %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-auto">
+    <select name="result" class="form-select form-select-sm" aria-label="Result">
+      <option value="">All results</option>
+      {% for value, label in results %}
+      <option value="{{ value }}"{% if value == result %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-auto"><button class="btn btn-sm btn-outline-secondary">Filter</button></div>
+</form>
+<table class="table table-sm bg-white">
+  <thead>
+    <tr><th>When (UTC)</th><th>Feature</th><th>Record</th><th>Model</th><th>Prompt</th>
+        <th class="text-end">Tokens in / out</th><th class="text-end">Time (ms)</th>
+        <th>Result</th><th>Person's action</th><th>Run by</th></tr>
+  </thead>
+  <tbody>
+  {% for run in page %}
+    <tr>
+      <td><a href="{% url 'ai:run_detail' run.pk %}">{{ run.created_at|date:"Y-m-d H:i" }}</a></td>
+      <td>{{ run.get_feature_display }}</td>
+      <td>{{ run.record_type }}</td>
+      <td>{{ run.model }}</td>
+      <td>{{ run.prompt_version|default:"-" }}</td>
+      <td class="text-end">{{ run.input_tokens|default:"-" }} / {{ run.output_tokens|default:"-" }}</td>
+      <td class="text-end">{{ run.duration_ms|default:"-" }}</td>
+      <td>{{ run.get_result_display }}</td>
+      <td>{{ run.get_user_action_display }}{% if run.action_by %} by {{ run.action_by.get_full_name|default:run.action_by.email }}{% endif %}</td>
+      <td>{{ run.user.get_full_name|default:run.user.email|default:"system" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="10">No AI runs yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if page.has_other_pages %}
+<nav class="d-flex gap-3">
+  {% if page.has_previous %}<a href="?feature={{ feature }}&result={{ result }}&page={{ page.previous_page_number }}">&larr; Newer</a>{% endif %}
+  <span class="text-muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?feature={{ feature }}&result={{ result }}&page={{ page.next_page_number }}">Older &rarr;</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

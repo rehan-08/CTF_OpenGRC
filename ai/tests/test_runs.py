@@ -51,11 +51,13 @@ class LogExecutionTests(TestCase):
         self.assertIsNone(run.action_at)
         self.assertEqual(AIExecution._meta.db_table, "ai_execution")
 
-    def test_failed_and_rate_limited_calls_are_logged_with_an_error_code(self):
+    def test_failed_rate_limited_and_invalid_calls_are_logged_with_an_error_code(self):
         failed = self.log(result=Result.FAILED, error_code="TIMEOUT", raw_output="")
         limited = self.log(result=Result.RATE_LIMITED, error_code="HTTP_429", raw_output="")
+        invalid = self.log(result=Result.INVALID_REPLY, error_code="SCHEMA_INVALID", raw_output="{")
         self.assertEqual(failed.error_code, "TIMEOUT")
         self.assertEqual(limited.result, Result.RATE_LIMITED)
+        self.assertEqual(invalid.raw_output, "{")
 
     def test_failure_without_error_code_is_refused(self):
         with self.assertRaises(ValueError):
@@ -118,6 +120,7 @@ class RecordUserActionTests(TestCase):
                 run.refresh_from_db()
                 self.assertEqual(run.user_action, action)
                 self.assertIsNotNone(run.action_at)
+                self.assertEqual(run.action_by, self.auditor)
 
     def test_second_action_is_refused(self):
         record_user_action(self.run, UserAction.ACCEPTED, user=self.auditor)

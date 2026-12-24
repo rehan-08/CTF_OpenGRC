@@ -11,6 +11,8 @@ ALL_ROLES = frozenset(R.values)
 CAN_MANAGE_USERS = frozenset({R.ADMIN})
 CAN_VIEW_ALL_CONTROLS = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR, R.VIEWER})
 CAN_MANAGE_CONTROLS = frozenset({R.ADMIN, R.PROJECT_MANAGER})
+# AI run log (KAN-73): read-only for the audit team, never for business users.
+CAN_VIEW_AI_LOG = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR, R.VIEWER})
 
 
 def role_required(*allowed_roles):

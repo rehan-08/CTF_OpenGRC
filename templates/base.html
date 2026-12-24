@@ -12,6 +12,10 @@
   <div class="container">
     <span class="navbar-brand">openGRC</span>
     {% if user.is_authenticated %}
+    <div class="me-auto ms-3 d-flex gap-3">
+      <a href="{% url 'controls:list' %}">Controls</a>
+      {% if user.role != "business_user" %}<a href="{% url 'ai:run_list' %}">AI run log</a>{% endif %}
+    </div>
     <form method="post" action="{% url 'accounts:logout' %}">
       {% csrf_token %}
       <button class="btn btn-link">Sign out</button>

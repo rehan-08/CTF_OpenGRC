@@ -35,6 +35,7 @@ class AIExecution(models.Model):
         OK = "OK", "OK"
         FAILED = "FAILED", "Failed"
         RATE_LIMITED = "RATE_LIMITED", "Rate-limited"
+        INVALID_REPLY = "INVALID_REPLY", "Invalid reply"
 
     class UserAction(models.TextChoices):
         PENDING = "PENDING", "Pending"
@@ -60,6 +61,10 @@ class AIExecution(models.Model):
         max_length=20, choices=UserAction.choices, default=UserAction.PENDING
     )
     action_at = models.DateTimeField(null=True, blank=True)
+    # Who accepted, edited or discarded the suggestion.
+    action_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="ai_actions"
+    )
     # Who started the call. Empty only for system jobs with no person behind them.
     user = models.ForeignKey(
         User, on_delete=models.PROTECT, null=True, blank=True, related_name="ai_executions"

@@ -52,9 +52,9 @@ Every business table has an `organization` foreign key. Views get rows only thro
 | Project | organization, name, project_type, fiscal_year |
 | Control | organization, project, code, title, owner. Code is unique per organization among live rows |
 | Evidence | organization, control, uploaded_by, file, original_filename, sha256, size_bytes, status (PENDING, CLEAN, REJECTED) |
-| AIExecution (table `ai_execution`) | organization, user, feature, record_type, record_id, model, prompt_version, input_tokens, output_tokens, duration_ms, result (OK, FAILED, RATE_LIMITED), error_code, raw_output, user_action (PENDING, ACCEPTED, EDITED, DISCARDED), action_at, created_at |
+| AIExecution (table `ai_execution`) | organization, user, feature, record_type, record_id, model, prompt_version, input_tokens, output_tokens, duration_ms, result (OK, FAILED, RATE_LIMITED, INVALID_REPLY), error_code, raw_output, user_action (PENDING, ACCEPTED, EDITED, DISCARDED), action_by, action_at, created_at |
 
-AI execution log: one row per AI call, written through `ai.runs.log_execution`. Only `user_action` and `action_at` change afterwards, once, through `ai.runs.record_user_action`. Rows are never deleted; only `seed_demo` purges them when it rebuilds the demo organizations.
+AI execution log: one row per AI call, written through `ai.runs.log_execution`. Only `user_action` and `action_at` change afterwards, once, through `ai.runs.record_user_action`. The read-only log screen is at `/ai/runs/` for admin, project manager, auditor and viewer. Rows are never deleted; only `seed_demo` purges them when it rebuilds the demo organizations.
 
 Soft delete: deleting sets `deleted_at`. The default manager hides deleted rows. Admins can restore them. Users and controls are never hard-deleted outside the seed.
 

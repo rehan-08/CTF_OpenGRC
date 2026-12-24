@@ -39,7 +39,7 @@ def log_execution(
     if result not in Result.values:
         raise ValueError(f"Unknown AI result: {result!r}")
     if result != Result.OK and not error_code:
-        raise ValueError("A failed or rate-limited call needs an error_code.")
+        raise ValueError("A call that did not succeed needs an error_code.")
 
     return AIExecution.objects.create(
         organization=organization,
@@ -74,7 +74,9 @@ def record_user_action(execution, action, *, user):
             raise ValueError(f"This suggestion was already {locked.user_action.lower()}.")
         locked.user_action = action
         locked.action_at = timezone.now()
-        locked.save(update_fields=["user_action", "action_at"])
+        locked.action_by = user
+        locked.save(update_fields=["user_action", "action_at", "action_by"])
     execution.user_action = locked.user_action
     execution.action_at = locked.action_at
+    execution.action_by = locked.action_by
     return execution
