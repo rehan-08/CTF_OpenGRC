@@ -12,7 +12,7 @@ The demo uses two organizations:
 
 In scope now: sign-in and roles, user administration, the control register, evidence upload with checks, email to a local test inbox, seed data, tests and documentation.
 
-Out of scope now: control testing, issues, remediation, reports and the seven AI features. Each AI feature gets its own page in `docs/ai/`.
+Out of scope now: control testing, issues, remediation, reports and the seven AI features. Each AI feature gets its own page in `docs/ai/`. Prompt files and versioning: [docs/ai/prompts.md](ai/prompts.md).
 
 ## 2. Stack
 
