@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}AI run{% endblock %}
+{% block content %}
+<a href="{% url 'ai:run_list' %}">&larr; AI run log</a>
+<h1 class="h4 mt-2">{{ run.get_feature_display }}, {{ run.created_at|date:"Y-m-d H:i" }} UTC</h1>
+<table class="table table-sm bg-white w-auto">
+  <tbody>
+    <tr><th>Record</th><td>{{ run.record_type }} {{ run.record_id|default:"" }}</td></tr>
+    <tr><th>Model</th><td>{{ run.model }}</td></tr>
+    <tr><th>Prompt version</th><td>{{ run.prompt_version|default:"-" }}</td></tr>
+    <tr><th>Tokens in / out</th><td>{{ run.input_tokens|default:"-" }} / {{ run.output_tokens|default:"-" }}</td></tr>
+    <tr><th>Time taken</th><td>{% if run.duration_ms is not None %}{{ run.duration_ms }} ms{% else %}-{% endif %}</td></tr>
+    <tr><th>Result</th><td>{{ run.get_result_display }}{% if run.error_code %} ({{ run.error_code }}){% endif %}</td></tr>
+    <tr><th>Person's action</th><td>{{ run.get_user_action_display }}{% if run.action_by %} by {{ run.action_by.get_full_name|default:run.action_by.email }} at {{ run.action_at|date:"Y-m-d H:i" }} UTC{% endif %}</td></tr>
+    <tr><th>Run by</th><td>{{ run.user.get_full_name|default:run.user.email|default:"system" }}</td></tr>
+  </tbody>
+</table>
+<h2 class="h6">Raw output</h2>
+{# Shown as escaped plain text, never as HTML. #}
+<pre class="bg-white border p-2" style="white-space: pre-wrap">{{ run.raw_output|default:"(none)" }}</pre>
+{% endblock %}

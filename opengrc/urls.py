@@ -5,4 +5,5 @@ urlpatterns = [
     path("", RedirectView.as_view(pattern_name="controls:list", permanent=False)),
     path("", include("accounts.urls")),
     path("controls/", include("controls.urls")),
+    path("ai/", include("ai.urls")),
 ]

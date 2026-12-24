@@ -27,6 +27,7 @@ INSTALLED_APPS = [
     "accounts",
     "controls",
     "notifications",
+    "ai",
 ]
 
 MIDDLEWARE = [

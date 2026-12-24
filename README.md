@@ -66,7 +66,7 @@ python manage.py runserver    # http://127.0.0.1:8000/
 ## 6. Tests
 
 ```bash
-python manage.py test accounts controls notifications core -v 2
+python manage.py test accounts controls notifications core ai -v 2
 ```
 
 The tests create their own database and do not need the seed.

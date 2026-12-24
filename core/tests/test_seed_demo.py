@@ -69,6 +69,18 @@ class SeedDemoTests(TestCase):
         self.assertEqual(Organization.objects.count(), 2)
         self.assertEqual(Evidence.all_objects.count(), 12)
 
+    def test_rerun_clears_ai_executions_of_demo_organizations(self):
+        from ai.models import AIExecution
+        from ai.runs import log_execution
+
+        self.seed()
+        log_execution(
+            organization=self.kestrel(), feature=AIExecution.Feature.ISSUE_WRITER,
+            record_type="control", model="m", result=AIExecution.Result.OK,
+        )
+        self.seed()  # PROTECT on the organization would fail here without the purge
+        self.assertEqual(AIExecution.objects.count(), 0)
+
     # Counts
 
     def test_kestrel_counts(self):
