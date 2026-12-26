@@ -1,0 +1,811 @@
+diff --git a/.env.example b/.env.example
+index fcd5330..a95d316 100644
+--- a/.env.example
++++ b/.env.example
+@@ -29,9 +29,11 @@ DATABASE_URL=postgresql://opengrc:replace_with_a_local_password@db:5432/opengrc
+ EMAIL_HOST=localhost
+ EMAIL_PORT=1025
+ 
+-# Groq AI
++# Groq AI: your own free-tier key from console.groq.com. Leave empty to run without AI.
+ GROQ_API_KEY=
++# Optional. Defaults: openai/gpt-oss-120b and openai/gpt-oss-20b
+ GROQ_MODEL=
++GROQ_MODEL_FAST=
+ 
+ # File storage
+ EVIDENCE_STORAGE_PATH=/app/storage/evidence
+diff --git a/ai/client.py b/ai/client.py
+new file mode 100644
+index 0000000..2ccb31d
+--- /dev/null
++++ b/ai/client.py
+@@ -0,0 +1,219 @@
++"""The only module that calls Groq (KAN-70).
++
++Feature code calls run(). It loads and fills the feature's versioned prompt,
++sends it to Groq with a strict JSON schema, validates the reply again with
++Pydantic, and writes one AI execution row whatever happens. It never saves
++anything else: the caller shows the suggestion and a person accepts it.
++
++    result = client.run(
++        feature="test_step_drafter",
++        inputs={...},
++        organization=request.user.organization,
++        user=request.user,
++        record_type="control",
++        record_id=control.pk,
++    )
++    result.data       # a validated TestStepDraft
++    result.execution  # the AIExecution row, for record_user_action later
++
++Errors for the screen:
++    AINotConfigured  no GROQ_API_KEY: show "AI is not set up"
++    AIUnavailable    Groq failed or replied badly: show "AI is unavailable, try again"
++Both carry .user_message. Neither should ever stop the rest of the screen working.
++
++Retries on HTTP 429 and invalid replies, the token estimate and pacing are
++added in KAN-71; this module makes one attempt and reports what happened.
++"""
++from __future__ import annotations
++
++import time
++from dataclasses import dataclass
++from typing import Protocol
++
++from django.conf import settings
++from pydantic import BaseModel, ValidationError
++
++from ai import prompting, runs, schemas
++from ai.models import AIExecution
++
++Result = AIExecution.Result
++
++
++class AIError(Exception):
++    user_message = "AI is unavailable, try again"
++
++
++class AINotConfigured(AIError):
++    user_message = "AI is not set up"
++
++
++class AIUnavailable(AIError):
++    def __init__(self, execution: AIExecution, message: str = ""):
++        super().__init__(message or f"{execution.result} {execution.error_code}")
++        self.execution = execution
++
++
++class AIInvalidReply(AIUnavailable):
++    """The reply did not match the feature's schema."""
++
++
++@dataclass(frozen=True)
++class RawReply:
++    text: str
++    input_tokens: int | None = None
++    output_tokens: int | None = None
++
++
++class TransportError(Exception):
++    """A failed call, already classified for the AI run log."""
++
++    def __init__(self, result: str, code: str, *, retry_after: float | None = None):
++        super().__init__(f"{result} {code}")
++        self.result = result
++        self.code = code
++        self.retry_after = retry_after
++
++
++class Transport(Protocol):
++    def complete(self, *, model: str, system: str, user: str, schema_name: str,
++                 json_schema: dict, timeout: float) -> RawReply: ...
++
++
++@dataclass(frozen=True)
++class AIResult:
++    data: BaseModel
++    execution: AIExecution
++
++    @property
++    def prompt_version(self) -> str:
++        return self.execution.prompt_version
++
++
++class GroqTransport:
++    """Calls Groq through the official SDK. SDK retries are off: KAN-71 owns retries."""
++
++    def __init__(self, api_key: str, http_client=None):
++        self.api_key = api_key
++        self.http_client = http_client  # tests pass an httpx client with a mock transport
++
++    def complete(self, *, model, system, user, schema_name, json_schema, timeout):
++        import groq
++
++        client = groq.Groq(api_key=self.api_key, timeout=timeout, max_retries=0,
++                           http_client=self.http_client)
++        try:
++            response = client.chat.completions.create(
++                model=model,
++                messages=[{"role": "system", "content": system},
++                          {"role": "user", "content": user}],
++                response_format={
++                    "type": "json_schema",
++                    "json_schema": {"name": schema_name, "strict": True, "schema": json_schema},
++                },
++            )
++        except groq.RateLimitError as exc:
++            raise TransportError(Result.RATE_LIMITED, "HTTP_429",
++                                 retry_after=_retry_after(exc.response)) from exc
++        except groq.APITimeoutError as exc:  # subclass of APIConnectionError: check first
++            raise TransportError(Result.FAILED, "TIMEOUT") from exc
++        except groq.APIConnectionError as exc:
++            raise TransportError(Result.FAILED, "CONNECTION") from exc
++        except groq.AuthenticationError as exc:
++            raise TransportError(Result.FAILED, "AUTH") from exc
++        except groq.BadRequestError as exc:
++            if _error_code(exc) == "json_validate_failed":
++                raise TransportError(Result.INVALID_REPLY, "JSON_VALIDATE_FAILED") from exc
++            raise TransportError(Result.FAILED, "HTTP_400") from exc
++        except groq.APIStatusError as exc:
++            raise TransportError(Result.FAILED, f"HTTP_{exc.status_code}") from exc
++
++        usage = getattr(response, "usage", None)
++        return RawReply(
++            text=(response.choices[0].message.content or "") if response.choices else "",
++            input_tokens=getattr(usage, "prompt_tokens", None),
++            output_tokens=getattr(usage, "completion_tokens", None),
++        )
++
++
++def _error_code(exc) -> str:
++    body = getattr(exc, "body", None)
++    if isinstance(body, dict):
++        error = body.get("error", body)
++        if isinstance(error, dict) and error.get("code"):
++            return str(error["code"])
++    return "json_validate_failed" if "json_validate_failed" in str(exc) else ""
++
++
++def _retry_after(response) -> float | None:
++    try:
++        return float(response.headers.get("retry-after"))
++    except (AttributeError, TypeError, ValueError):
++        return None
++
++
++# Tests swap in ai.fake.FakeTransport with ai.fake.use_fake(); nothing else sets this.
++_transport_override: Transport | None = None
++
++
++def is_configured() -> bool:
++    return bool(settings.GROQ_API_KEY) or _transport_override is not None
++
++
++def _transport() -> Transport:
++    if _transport_override is not None:
++        return _transport_override
++    if not settings.GROQ_API_KEY:
++        raise AINotConfigured("GROQ_API_KEY is not set")
++    return GroqTransport(settings.GROQ_API_KEY)
++
++
++def run(*, feature: str, inputs: dict, organization, record_type: str, user=None,
++        record_id=None, labels: dict | None = None, prompt_version: int | None = None,
++        fast: bool = False) -> AIResult:
++    """One AI call for one feature. Raises AINotConfigured or AIUnavailable."""
++    if user is not None and user.organization_id != organization.pk:
++        raise ValueError("The user belongs to another organization.")
++    transport = _transport()  # before any work, so a missing key costs nothing
++
++    prompt = prompting.load(feature, prompt_version)
++    rendered = prompting.render(prompt, inputs=inputs, labels=labels)
++    schema = schemas.schema_for(rendered.version_id)
++    model = settings.GROQ_MODEL_FAST if fast else settings.GROQ_MODEL
++
++    def log(**fields):
++        return runs.log_execution(
++            organization=organization, user=user, feature=feature,
++            record_type=record_type, record_id=record_id, model=model,
++            prompt_version=rendered.version_id, **fields,
++        )
++
++    started = time.monotonic()
++    try:
++        reply = transport.complete(
++            model=model, system=rendered.system, user=rendered.user, schema_name=feature,
++            json_schema=schemas.groq_json_schema(schema),
++            timeout=settings.AI_TIMEOUT_SECONDS,
++        )
++    except TransportError as exc:
++        execution = log(result=exc.result, error_code=exc.code, duration_ms=_ms(started))
++        error = AIInvalidReply if exc.result == Result.INVALID_REPLY else AIUnavailable
++        raise error(execution) from exc
++
++    measured = {
++        "duration_ms": _ms(started),
++        "input_tokens": reply.input_tokens,
++        "output_tokens": reply.output_tokens,
++        "raw_output": reply.text,
++    }
++    try:
++        data = schema.model_validate_json(reply.text)
++    except ValidationError as exc:
++        code = "EMPTY_REPLY" if not reply.text.strip() else "SCHEMA_INVALID"
++        execution = log(result=Result.INVALID_REPLY, error_code=code, **measured)
++        raise AIInvalidReply(execution) from exc
++
++    return AIResult(data=data, execution=log(result=Result.OK, **measured))
++
++
++def _ms(started: float) -> int:
++    return int((time.monotonic() - started) * 1000)
+diff --git a/ai/context_processors.py b/ai/context_processors.py
+new file mode 100644
+index 0000000..21a2b0f
+--- /dev/null
++++ b/ai/context_processors.py
+@@ -0,0 +1,6 @@
++from ai.client import AINotConfigured, is_configured
++
++
++def ai_status(request):
++    """Lets templates disable AI buttons and say "AI is not set up" when there is no key."""
++    return {"ai_configured": is_configured(), "ai_not_set_up_message": AINotConfigured.user_message}
+diff --git a/ai/fake.py b/ai/fake.py
+new file mode 100644
+index 0000000..3ff0d2c
+--- /dev/null
++++ b/ai/fake.py
+@@ -0,0 +1,59 @@
++"""Fake Groq client for tests (KAN-70). CI and unit tests never call Groq.
++
++    with use_fake(reply({"attributes": [...], ...})) as fake:
++        result = client.run(...)
++    fake.calls[0]["user"]   # the prompt that would have been sent
++
++Queue one item per expected call: a dict or string becomes a reply, a
++TransportError is raised as if Groq had failed. A call with nothing queued
++fails the test loudly.
++"""
++from __future__ import annotations
++
++import json
++from contextlib import contextmanager
++
++from ai import client
++from ai.client import RawReply, TransportError
++from ai.models import AIExecution
++
++Result = AIExecution.Result
++
++
++def reply(data, *, input_tokens: int = 500, output_tokens: int = 150) -> RawReply:
++    text = data if isinstance(data, str) else json.dumps(data)
++    return RawReply(text=text, input_tokens=input_tokens, output_tokens=output_tokens)
++
++
++def rate_limited(retry_after: float | None = 2.0) -> TransportError:
++    return TransportError(Result.RATE_LIMITED, "HTTP_429", retry_after=retry_after)
++
++
++def timeout() -> TransportError:
++    return TransportError(Result.FAILED, "TIMEOUT")
++
++
++class FakeTransport:
++    def __init__(self, *queue):
++        self.queue = list(queue)
++        self.calls: list[dict] = []
++
++    def complete(self, **call):
++        self.calls.append(call)
++        if not self.queue:
++            raise AssertionError("FakeTransport: an AI call was made with no reply queued")
++        item = self.queue.pop(0)
++        if isinstance(item, Exception):
++            raise item
++        return item if isinstance(item, RawReply) else reply(item)
++
++
++@contextmanager
++def use_fake(*queue):
++    fake = FakeTransport(*queue)
++    previous = client._transport_override
++    client._transport_override = fake
++    try:
++        yield fake
++    finally:
++        client._transport_override = previous
+diff --git a/ai/schemas.py b/ai/schemas.py
+new file mode 100644
+index 0000000..dc0720c
+--- /dev/null
++++ b/ai/schemas.py
+@@ -0,0 +1,91 @@
++"""Reply schemas for the AI features (KAN-70).
++
++Each prompt version has exactly one schema: SCHEMAS maps a prompt version id
++(see ai.prompting) to the Pydantic model its reply must match. Changing a
++schema means releasing a new prompt version, so one id always means one prompt
++and one schema. Groq gets a strict JSON schema built from the model, and the
++reply is validated again here with the full Pydantic rules.
++"""
++from __future__ import annotations
++
++import copy
++from typing import Annotated
++
++from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
++
++Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
++
++
++class StrictModel(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++
++class TestStepDraft(StrictModel):
++    """test_step_drafter/v1: test attributes, evidence to request, population."""
++
++    __test__ = False  # not a unittest class, despite the name
++
++    attributes: list[
++        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
++    ] = Field(min_length=2, max_length=6)
++    evidence_to_request: list[Line] = Field(min_length=1, max_length=10)
++    population: Line
++
++    @field_validator("attributes")
++    @classmethod
++    def no_repeats(cls, attributes):
++        seen = set()
++        for attribute in attributes:
++            key = attribute.casefold()
++            if key in seen:
++                raise ValueError(f"repeated attribute: {attribute!r}")
++            seen.add(key)
++        return attributes
++
++
++SCHEMAS: dict[str, type[StrictModel]] = {
++    "test_step_drafter/v1": TestStepDraft,
++}
++
++
++def schema_for(version_id: str) -> type[StrictModel]:
++    try:
++        return SCHEMAS[version_id]
++    except KeyError:
++        raise LookupError(f"No reply schema registered for prompt {version_id!r}") from None
++
++
++# Keywords Groq's strict mode is not documented to accept. They are removed from
++# what Groq sees; Pydantic still enforces every one of them on the reply.
++_DROP = {
++    "title", "default", "examples",
++    "minLength", "maxLength", "minItems", "maxItems", "uniqueItems",
++    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
++    "pattern", "format",
++}
++
++
++def groq_json_schema(model: type[BaseModel]) -> dict:
++    """The model's JSON schema in the shape Groq strict mode requires:
++    every object lists all its properties as required and sets
++    additionalProperties to false."""
++    schema = copy.deepcopy(model.model_json_schema())
++
++    def clean(node):
++        if isinstance(node, dict):
++            for key in list(node):
++                if key in _DROP:
++                    del node[key]
++            if node.get("type") == "object" or "properties" in node:
++                node["additionalProperties"] = False
++                node["required"] = list(node.get("properties", {}))
++            for value in node.values():
++                clean(value)
++        elif isinstance(node, list):
++            for item in node:
++                clean(item)
++
++    for definition in schema.get("$defs", {}).values():
++        clean(definition)
++    clean(schema)
++    return schema
+diff --git a/ai/tests/test_client.py b/ai/tests/test_client.py
+new file mode 100644
+index 0000000..404c4e9
+--- /dev/null
++++ b/ai/tests/test_client.py
+@@ -0,0 +1,280 @@
++"""Groq client (KAN-70). Every test runs on the fake client or a mocked HTTP layer;
++nothing here reaches Groq."""
++import json
++
++import httpx
++from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
++
++from ai import client, schemas
++from ai.client import (
++    AIInvalidReply,
++    AINotConfigured,
++    AIUnavailable,
++    GroqTransport,
++    TransportError,
++)
++from ai.context_processors import ai_status
++from ai.fake import rate_limited, reply, timeout, use_fake
++from ai.models import AIExecution
++from ai.prompting import UNTRUSTED_RULE, all_prompt_files, parse
++from ai.schemas import TestStepDraft, groq_json_schema
++from core.models import User
++from core.tests.helpers import make_control, make_org, make_user
++
++Result = AIExecution.Result
++
++STEP_INPUTS = {
++    "control_title": "Invoice approval before payment",
++    "control_description": "A manager approves each invoice in the payables system.",
++    "control_frequency": "Many times a day",
++    "control_nature": "Preventive",
++    "control_method": "Manual",
++    "covered_risks": "- An invoice is paid without approval",
++}
++GOOD = {
++    "attributes": ["Invoice approved by a manager before payment",
++                   "Approver is not the person who entered the invoice"],
++    "evidence_to_request": ["Invoice PDF", "Approval email"],
++    "population": "All supplier invoices paid between 1 April 2025 and 31 March 2026.",
++}
++
++
++@override_settings(GROQ_API_KEY="", GROQ_MODEL="openai/gpt-oss-120b",
++                   GROQ_MODEL_FAST="openai/gpt-oss-20b", AI_TIMEOUT_SECONDS=30)
++class RunTests(TestCase):
++    def setUp(self):
++        self.kestrel = make_org("kestrel")
++        self.blue = make_org("blue-heron")
++        self.auditor = make_user(self.kestrel, "priya@kestrel.example", User.Role.AUDITOR)
++        self.blue_admin = make_user(self.blue, "admin@blue.example", User.Role.ADMIN)
++        self.control = make_control(self.kestrel, "P2P-02")
++
++    def run_step_drafter(self, **overrides):
++        values = {
++            "feature": "test_step_drafter", "inputs": STEP_INPUTS,
++            "organization": self.kestrel, "user": self.auditor,
++            "record_type": "control", "record_id": self.control.pk,
++        }
++        values.update(overrides)
++        return client.run(**values)
++
++    def only_row(self):
++        self.assertEqual(AIExecution.objects.count(), 1)
++        return AIExecution.objects.get()
++
++    # Success
++
++    def test_valid_reply_is_returned_validated_and_logged(self):
++        with use_fake(reply(GOOD, input_tokens=812, output_tokens=240)):
++            result = self.run_step_drafter()
++        self.assertIsInstance(result.data, TestStepDraft)
++        self.assertEqual(len(result.data.attributes), 2)
++        row = self.only_row()
++        self.assertEqual(result.execution, row)
++        self.assertEqual(row.result, Result.OK)
++        self.assertEqual(row.prompt_version, "test_step_drafter/v1")
++        self.assertEqual(result.prompt_version, "test_step_drafter/v1")
++        self.assertEqual(row.model, "openai/gpt-oss-120b")
++        self.assertEqual((row.input_tokens, row.output_tokens), (812, 240))
++        self.assertEqual(json.loads(row.raw_output), GOOD)
++        self.assertEqual((row.record_type, row.record_id), ("control", self.control.pk))
++        self.assertEqual(row.user_action, AIExecution.UserAction.PENDING)
++        self.assertIsNotNone(row.duration_ms)
++
++    def test_what_is_sent_to_groq(self):
++        with use_fake(reply(GOOD)) as fake:
++            self.run_step_drafter()
++        call = fake.calls[0]
++        self.assertEqual(call["model"], "openai/gpt-oss-120b")
++        self.assertEqual(call["timeout"], 30)
++        self.assertEqual(call["schema_name"], "test_step_drafter")
++        self.assertEqual(call["json_schema"], groq_json_schema(TestStepDraft))
++        self.assertTrue(call["system"].endswith(UNTRUSTED_RULE))
++        self.assertIn('<data name="control_description"', call["user"])
++
++    @override_settings(GROQ_MODEL="custom/big", GROQ_MODEL_FAST="custom/small")
++    def test_model_names_come_from_settings(self):
++        with use_fake(reply(GOOD), reply(GOOD)) as fake:
++            self.run_step_drafter()
++            self.run_step_drafter(fast=True)
++        self.assertEqual([c["model"] for c in fake.calls], ["custom/big", "custom/small"])
++
++    def test_project_type_labels_reach_the_prompt(self):
++        with use_fake(reply(GOOD)) as fake:
++            self.run_step_drafter(labels={"control": "Safeguard"})
++        self.assertIn("Safeguard", fake.calls[0]["system"])
++
++    # No key
++
++    def test_no_key_raises_not_configured_and_logs_nothing(self):
++        with self.assertRaises(AINotConfigured) as caught:
++            self.run_step_drafter()
++        self.assertEqual(caught.exception.user_message, "AI is not set up")
++        self.assertEqual(AIExecution.objects.count(), 0)
++
++    # Invalid replies
++
++    def test_reply_that_breaks_the_schema_is_logged_as_invalid(self):
++        bad_replies = {
++            "one attribute": {**GOOD, "attributes": ["Only one"]},
++            "seven attributes": {**GOOD, "attributes": [f"Check {n}" for n in range(7)]},
++            "repeated attribute": {**GOOD, "attributes": ["Approved", "approved"]},
++            "attribute too long": {**GOOD, "attributes": ["x" * 201, "Approved"]},
++            "extra field": {**GOOD, "severity": "high"},
++            "missing field": {k: v for k, v in GOOD.items() if k != "population"},
++            "not json": "Sure! Here are the test steps:",
++        }
++        for label, bad in bad_replies.items():
++            with self.subTest(label), use_fake(reply(bad)):
++                with self.assertRaises(AIInvalidReply) as caught:
++                    self.run_step_drafter()
++                row = caught.exception.execution
++                self.assertEqual((row.result, row.error_code),
++                                 (Result.INVALID_REPLY, "SCHEMA_INVALID"))
++                self.assertTrue(row.raw_output)
++                self.assertEqual(caught.exception.user_message, "AI is unavailable, try again")
++
++    def test_empty_reply(self):
++        with use_fake(reply("")), self.assertRaises(AIInvalidReply) as caught:
++            self.run_step_drafter()
++        self.assertEqual(caught.exception.execution.error_code, "EMPTY_REPLY")
++
++    # Groq failures
++
++    def test_failures_are_logged_and_raise_unavailable(self):
++        cases = [
++            (rate_limited(), Result.RATE_LIMITED, "HTTP_429"),
++            (timeout(), Result.FAILED, "TIMEOUT"),
++            (TransportError(Result.FAILED, "HTTP_503"), Result.FAILED, "HTTP_503"),
++        ]
++        for error, result, code in cases:
++            with self.subTest(code), use_fake(error):
++                with self.assertRaises(AIUnavailable) as caught:
++                    self.run_step_drafter()
++                row = caught.exception.execution
++                self.assertEqual((row.result, row.error_code), (result, code))
++                self.assertEqual(row.raw_output, "")
++                self.assertNotIsInstance(caught.exception, AIInvalidReply)
++
++    def test_groq_schema_rejection_counts_as_an_invalid_reply(self):
++        error = TransportError(Result.INVALID_REPLY, "JSON_VALIDATE_FAILED")
++        with use_fake(error), self.assertRaises(AIInvalidReply):
++            self.run_step_drafter()
++
++    # Wrong organization
++
++    def test_user_from_another_organization_is_refused_before_any_call(self):
++        with use_fake() as fake, self.assertRaises(ValueError):
++            self.run_step_drafter(user=self.blue_admin)
++        self.assertEqual(fake.calls, [])
++        self.assertEqual(AIExecution.objects.count(), 0)
++
++
++def groq_reply(content, status=200, headers=None):
++    body = {
++        "id": "chatcmpl-1", "object": "chat.completion", "created": 0,
++        "model": "openai/gpt-oss-120b",
++        "choices": [{"index": 0, "finish_reason": "stop",
++                     "message": {"role": "assistant", "content": content}}],
++        "usage": {"prompt_tokens": 321, "completion_tokens": 54, "total_tokens": 375},
++    }
++    return httpx.Response(status, json=body, headers=headers or {})
++
++
++def groq_error(status, code="", message="error", headers=None):
++    body = {"error": {"message": message, "type": "invalid_request_error", "code": code}}
++    return httpx.Response(status, json=body, headers=headers or {})
++
++
++class GroqTransportTests(SimpleTestCase):
++    """The real SDK, with its HTTP layer replaced, so error mapping is tested without Groq."""
++
++    def complete(self, handler):
++        self.requests = []
++
++        def record(request):
++            self.requests.append(request)
++            return handler(request)
++
++        http = httpx.Client(transport=httpx.MockTransport(record))
++        return GroqTransport("gsk_test", http_client=http).complete(
++            model="openai/gpt-oss-120b", system="system words", user="user words",
++            schema_name="test_step_drafter", json_schema=groq_json_schema(TestStepDraft),
++            timeout=30,
++        )
++
++    def test_success_sends_strict_schema_and_reads_usage(self):
++        raw = self.complete(lambda request: groq_reply(json.dumps(GOOD)))
++        self.assertEqual(json.loads(raw.text), GOOD)
++        self.assertEqual((raw.input_tokens, raw.output_tokens), (321, 54))
++        sent = json.loads(self.requests[0].content)
++        self.assertEqual(sent["model"], "openai/gpt-oss-120b")
++        self.assertEqual([m["role"] for m in sent["messages"]], ["system", "user"])
++        self.assertEqual(sent["response_format"]["type"], "json_schema")
++        self.assertIs(sent["response_format"]["json_schema"]["strict"], True)
++        self.assertEqual(self.requests[0].headers["authorization"], "Bearer gsk_test")
++        self.assertEqual(len(self.requests), 1)  # SDK retries are off
++
++    def assert_maps(self, handler, result, code):
++        with self.assertRaises(TransportError) as caught:
++            self.complete(handler)
++        self.assertEqual((caught.exception.result, caught.exception.code), (result, code))
++        self.assertEqual(len(self.requests), 1)
++        return caught.exception
++
++    def test_429_keeps_retry_after(self):
++        error = self.assert_maps(
++            lambda r: groq_error(429, "rate_limit_exceeded", headers={"retry-after": "7"}),
++            Result.RATE_LIMITED, "HTTP_429")
++        self.assertEqual(error.retry_after, 7.0)
++
++    def test_status_errors(self):
++        self.assert_maps(lambda r: groq_error(400, "json_validate_failed"),
++                         Result.INVALID_REPLY, "JSON_VALIDATE_FAILED")
++        self.assert_maps(lambda r: groq_error(400, "invalid_request"), Result.FAILED, "HTTP_400")
++        self.assert_maps(lambda r: groq_error(401, "invalid_api_key"), Result.FAILED, "AUTH")
++        self.assert_maps(lambda r: groq_error(503), Result.FAILED, "HTTP_503")
++
++    def test_network_errors(self):
++        def slow(request):
++            raise httpx.ReadTimeout("too slow", request=request)
++
++        def down(request):
++            raise httpx.ConnectError("no route", request=request)
++
++        self.assert_maps(slow, Result.FAILED, "TIMEOUT")
++        self.assert_maps(down, Result.FAILED, "CONNECTION")
++
++
++class SchemaTests(SimpleTestCase):
++    def test_every_prompt_version_has_a_schema(self):
++        for path in all_prompt_files():
++            version_id = parse(path).version_id
++            with self.subTest(version_id):
++                self.assertIn(version_id, schemas.SCHEMAS)
++
++    def test_groq_schema_meets_strict_mode_rules(self):
++        for version_id, model in schemas.SCHEMAS.items():
++            schema = groq_json_schema(model)
++            objects = [schema, *schema.get("$defs", {}).values()]
++            for node in objects:
++                with self.subTest(version_id):
++                    self.assertIs(node["additionalProperties"], False)
++                    self.assertEqual(sorted(node["required"]), sorted(node["properties"]))
++            text = json.dumps(schema)
++            for keyword in ("maxItems", "maxLength", "minItems", '"title"'):
++                self.assertNotIn(keyword, text)
++
++    def test_unknown_prompt_version_has_no_schema(self):
++        with self.assertRaises(LookupError):
++            schemas.schema_for("test_step_drafter/v99")
++
++
++class ContextProcessorTests(SimpleTestCase):
++    def test_templates_know_whether_ai_is_set_up(self):
++        request = RequestFactory().get("/")
++        with override_settings(GROQ_API_KEY=""):
++            self.assertEqual(ai_status(request),
++                             {"ai_configured": False, "ai_not_set_up_message": "AI is not set up"})
++        with override_settings(GROQ_API_KEY="gsk_test"):
++            self.assertTrue(ai_status(request)["ai_configured"])
+diff --git a/docs/ai/client.md b/docs/ai/client.md
+new file mode 100644
+index 0000000..5831468
+--- /dev/null
++++ b/docs/ai/client.md
+@@ -0,0 +1,70 @@
++# Groq client (KAN-70)
++
++`ai/client.py` is the only code that calls Groq. Feature code calls `client.run()`; it never imports `groq` itself.
++
++```python
++from ai import client
++
++try:
++    result = client.run(
++        feature="test_step_drafter",
++        inputs={...},                      # the prompt's listed inputs
++        organization=request.user.organization,
++        user=request.user,
++        record_type="control",
++        record_id=control.pk,
++        labels=None,                       # the project type's labels, once that model exists
++    )
++except client.AIError as error:            # AINotConfigured or AIUnavailable
++    messages.error(request, error.user_message)
++else:
++    show_suggestion(result.data)           # validated Pydantic object; nothing is saved yet
++    # when the person accepts, edits or discards:
++    # ai.runs.record_user_action(result.execution, ..., user=request.user)
++```
++
++## What `run()` does
++
++1. Refuses a user from another organization, and raises `AINotConfigured` ("AI is not set up") when `GROQ_API_KEY` is empty. Nothing is logged in either case, because no call is made.
++2. Loads the feature's latest prompt from `ai/prompts/` and fills it (KAN-72).
++3. Looks up the reply schema for that exact prompt version in `ai/schemas.py`.
++4. Sends it to Groq with strict JSON schema output, a 30-second timeout and SDK retries turned off.
++5. Validates the reply again with the full Pydantic rules (lengths, counts, no repeats).
++6. Writes one AI execution row whatever happened, with model, prompt version, tokens, time, result and raw output.
++
++| Outcome | Logged as | Raises | Screen shows |
++|---|---|---|---|
++| Valid reply | `OK` | nothing, returns `AIResult` | the suggestion |
++| Reply breaks the schema, or is empty | `INVALID_REPLY` (`SCHEMA_INVALID`, `EMPTY_REPLY`, `JSON_VALIDATE_FAILED`) | `AIInvalidReply` | AI is unavailable, try again |
++| HTTP 429 | `RATE_LIMITED` (`HTTP_429`) | `AIUnavailable` | AI is unavailable, try again |
++| Timeout, network, auth or other HTTP error | `FAILED` (`TIMEOUT`, `CONNECTION`, `AUTH`, `HTTP_<code>`) | `AIUnavailable` | AI is unavailable, try again |
++| No `GROQ_API_KEY` | not logged | `AINotConfigured` | AI is not set up |
++
++Retries on HTTP 429 and on invalid replies, the token estimate before sending, and pacing for background jobs come in KAN-71.
++
++## Settings
++
++| Setting | From `.env` | Default |
++|---|---|---|
++| `GROQ_API_KEY` | `GROQ_API_KEY` | empty: AI is off |
++| `GROQ_MODEL` | `GROQ_MODEL` | `openai/gpt-oss-120b` |
++| `GROQ_MODEL_FAST` (`run(..., fast=True)`) | `GROQ_MODEL_FAST` | `openai/gpt-oss-20b` |
++| `AI_TIMEOUT_SECONDS` | not configurable | 30 |
++
++Templates get `ai_configured` and `ai_not_set_up_message` from `ai.context_processors.ai_status`, to disable AI buttons when there is no key.
++
++## Adding a schema
++
++Add a Pydantic model to `ai/schemas.py` (subclass `StrictModel`) and register it in `SCHEMAS` under the prompt version id, for example `"issue_writer/v1"`. A test fails if any prompt file has no schema. Groq's strict mode needs every field listed as required and no extra fields; `groq_json_schema()` builds that shape from the model.
++
++## Tests never call Groq
++
++```python
++from ai.fake import use_fake, reply, rate_limited, timeout
++
++with use_fake(reply({...}), rate_limited()) as fake:
++    ...
++fake.calls[0]["user"]  # the prompt that would have been sent
++```
++
++`GroqTransport` itself is tested through the real SDK with its HTTP layer replaced by `httpx.MockTransport`, so the error mapping is checked without a network.
+diff --git a/opengrc/settings.py b/opengrc/settings.py
+index 9265d54..5943e38 100644
+--- a/opengrc/settings.py
++++ b/opengrc/settings.py
+@@ -53,6 +53,7 @@ TEMPLATES = [
+                 "django.template.context_processors.request",
+                 "django.contrib.auth.context_processors.auth",
+                 "django.contrib.messages.context_processors.messages",
++                "ai.context_processors.ai_status",
+             ],
+         },
+     },
+@@ -122,3 +123,10 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
+ MEDIA_ROOT = BASE_DIR / "private_media"  # not served by any URL route
+ 
+ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
++
++# Groq AI (KAN-70). Free tier only; each developer uses their own key from .env.
++# With no key the app runs and AI buttons show "AI is not set up".
++GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
++GROQ_MODEL = os.environ.get("GROQ_MODEL") or "openai/gpt-oss-120b"
++GROQ_MODEL_FAST = os.environ.get("GROQ_MODEL_FAST") or "openai/gpt-oss-20b"
++AI_TIMEOUT_SECONDS = 30
+diff --git a/requirements.txt b/requirements.txt
+index fc2c78e..19341bf 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -4,3 +4,5 @@ argon2-cffi==23.1.0
+ Faker==37.12.0
+ django-q2==1.11.1
+ django-picklefield==3.4.0
++groq==1.7.0
++pydantic==2.14.4

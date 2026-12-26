@@ -53,6 +53,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "ai.context_processors.ai_status",
             ],
         },
     },
@@ -122,3 +123,10 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 MEDIA_ROOT = BASE_DIR / "private_media"  # not served by any URL route
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Groq AI (KAN-70). Free tier only; each developer uses their own key from .env.
+# With no key the app runs and AI buttons show "AI is not set up".
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+GROQ_MODEL = os.environ.get("GROQ_MODEL") or "openai/gpt-oss-120b"
+GROQ_MODEL_FAST = os.environ.get("GROQ_MODEL_FAST") or "openai/gpt-oss-20b"
+AI_TIMEOUT_SECONDS = 30
