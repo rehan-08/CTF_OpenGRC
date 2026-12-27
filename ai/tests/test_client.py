@@ -40,8 +40,11 @@ GOOD = {
 
 
 @override_settings(GROQ_API_KEY="", GROQ_MODEL="openai/gpt-oss-120b",
-                   GROQ_MODEL_FAST="openai/gpt-oss-20b", AI_TIMEOUT_SECONDS=30)
+                   GROQ_MODEL_FAST="openai/gpt-oss-20b", AI_TIMEOUT_SECONDS=30,
+                   AI_RATE_LIMIT_RETRIES=0, AI_INVALID_REPLY_RETRIES=0)
 class RunTests(TestCase):
+    """One attempt per call; retries are tested in test_limits.py (KAN-71)."""
+
     def setUp(self):
         self.kestrel = make_org("kestrel")
         self.blue = make_org("blue-heron")

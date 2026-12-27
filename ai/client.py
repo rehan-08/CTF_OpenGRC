@@ -21,12 +21,16 @@ Errors for the screen:
     AIUnavailable    Groq failed or replied badly: show "AI is unavailable, try again"
 Both carry .user_message. Neither should ever stop the rest of the screen working.
 
-Retries on HTTP 429 and invalid replies, the token estimate and pacing are
-added in KAN-71; this module makes one attempt and reports what happened.
+Free-tier limits (KAN-71): a 429 is retried at most twice after the wait Groq
+asks for, an invalid reply once; tokens are estimated before sending; and
+background jobs share a TokenPacer that keeps them under 8,000 tokens a minute.
 """
 from __future__ import annotations
 
+import json
+import math
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -151,6 +155,44 @@ def _retry_after(response) -> float | None:
         return None
 
 
+class TokenPacer:
+    """Keeps a run of calls under the per-minute token allowance (KAN-71).
+
+    Create one per background job and pass it to every run() in that job. It
+    counts the tokens used in the last 60 seconds and waits before a call that
+    would go over. It lives in one process: two jobs running at once each get
+    the full allowance, so the job runner should run AI jobs one at a time.
+    """
+
+    WINDOW = 60.0
+
+    def __init__(self, tokens_per_minute: int | None = None, *, clock=time.monotonic,
+                 sleep=time.sleep):
+        self.limit = tokens_per_minute or settings.AI_TOKENS_PER_MINUTE
+        self.clock = clock
+        self.sleep = sleep
+        self.spent = deque()  # (time, tokens)
+
+    def used(self) -> int:
+        now = self.clock()
+        while self.spent and self.spent[0][0] <= now - self.WINDOW:
+            self.spent.popleft()
+        return sum(tokens for _, tokens in self.spent)
+
+    def wait_for(self, tokens: int) -> None:
+        if tokens > self.limit:
+            raise ValueError(f"{tokens} tokens can never fit in {self.limit} a minute")
+        while self.used() + tokens > self.limit:
+            oldest = self.spent[0][0]
+            self.sleep(max(oldest + self.WINDOW - self.clock(), 0.05))
+
+    def record(self, tokens: int) -> None:
+        self.spent.append((self.clock(), tokens))
+
+
+# Patched in tests so retries do not really wait.
+_sleep = time.sleep
+
 # Tests swap in ai.fake.FakeTransport with ai.fake.use_fake(); nothing else sets this.
 _transport_override: Transport | None = None
 
@@ -167,10 +209,28 @@ def _transport() -> Transport:
     return GroqTransport(settings.GROQ_API_KEY)
 
 
+def estimate_tokens(*texts: str) -> int:
+    """Token estimate before sending: characters divided by 4, plus a 20% margin."""
+    return math.ceil(sum(len(t) for t in texts) / 4 * 1.2)
+
+
+def _backoff(attempt: int) -> float:
+    """Wait when a 429 reply gives no retry-after: 2 s, then 4 s."""
+    return float(2 ** (attempt + 1))
+
+
 def run(*, feature: str, inputs: dict, organization, record_type: str, user=None,
         record_id=None, labels: dict | None = None, prompt_version: int | None = None,
-        fast: bool = False) -> AIResult:
-    """One AI call for one feature. Raises AINotConfigured or AIUnavailable."""
+        fast: bool = False, pacer: TokenPacer | None = None,
+        max_wait: float | None = None) -> AIResult:
+    """One AI request for one feature. Raises AINotConfigured or AIUnavailable.
+
+    On HTTP 429 it waits as Groq says and retries at most twice (KAN-71). A wait
+    longer than max_wait (default AI_MAX_RETRY_WAIT_SECONDS, short enough for a
+    person waiting on a screen) is not taken: the call fails at once instead.
+    Background jobs pass a larger max_wait and a TokenPacer.
+    An invalid reply gets one retry, then an error. Every attempt is logged.
+    """
     if user is not None and user.organization_id != organization.pk:
         raise ValueError("The user belongs to another organization.")
     transport = _transport()  # before any work, so a missing key costs nothing
@@ -178,7 +238,9 @@ def run(*, feature: str, inputs: dict, organization, record_type: str, user=None
     prompt = prompting.load(feature, prompt_version)
     rendered = prompting.render(prompt, inputs=inputs, labels=labels)
     schema = schemas.schema_for(rendered.version_id)
+    json_schema = schemas.groq_json_schema(schema)
     model = settings.GROQ_MODEL_FAST if fast else settings.GROQ_MODEL
+    max_wait = settings.AI_MAX_RETRY_WAIT_SECONDS if max_wait is None else max_wait
 
     def log(**fields):
         return runs.log_execution(
@@ -187,32 +249,61 @@ def run(*, feature: str, inputs: dict, organization, record_type: str, user=None
             prompt_version=rendered.version_id, **fields,
         )
 
-    started = time.monotonic()
-    try:
-        reply = transport.complete(
-            model=model, system=rendered.system, user=rendered.user, schema_name=feature,
-            json_schema=schemas.groq_json_schema(schema),
-            timeout=settings.AI_TIMEOUT_SECONDS,
-        )
-    except TransportError as exc:
-        execution = log(result=exc.result, error_code=exc.code, duration_ms=_ms(started))
-        error = AIInvalidReply if exc.result == Result.INVALID_REPLY else AIUnavailable
-        raise error(execution) from exc
+    estimate = estimate_tokens(rendered.system, rendered.user, json.dumps(json_schema))
+    if estimate > settings.AI_TOKENS_PER_MINUTE:
+        # Could never fit in a minute's allowance; sending it would only earn a 429.
+        raise AIUnavailable(log(result=Result.FAILED, error_code="TOO_LARGE"))
 
-    measured = {
-        "duration_ms": _ms(started),
-        "input_tokens": reply.input_tokens,
-        "output_tokens": reply.output_tokens,
-        "raw_output": reply.text,
-    }
-    try:
-        data = schema.model_validate_json(reply.text)
-    except ValidationError as exc:
-        code = "EMPTY_REPLY" if not reply.text.strip() else "SCHEMA_INVALID"
-        execution = log(result=Result.INVALID_REPLY, error_code=code, **measured)
-        raise AIInvalidReply(execution) from exc
+    rate_limit_retries = invalid_retries = 0
+    while True:
+        if pacer is not None:
+            pacer.wait_for(estimate)
+        started = time.monotonic()
+        try:
+            reply = transport.complete(
+                model=model, system=rendered.system, user=rendered.user, schema_name=feature,
+                json_schema=json_schema, timeout=settings.AI_TIMEOUT_SECONDS,
+            )
+        except TransportError as exc:
+            if pacer is not None:
+                pacer.record(estimate)
+            execution = log(result=exc.result, error_code=exc.code, duration_ms=_ms(started))
+            can_retry_429 = rate_limit_retries < settings.AI_RATE_LIMIT_RETRIES
+            if exc.result == Result.RATE_LIMITED and can_retry_429:
+                wait = exc.retry_after
+                if wait is None:
+                    wait = _backoff(rate_limit_retries)
+                if wait <= max_wait:
+                    rate_limit_retries += 1
+                    _sleep(wait)
+                    continue
+            can_retry_invalid = invalid_retries < settings.AI_INVALID_REPLY_RETRIES
+            if exc.result == Result.INVALID_REPLY and can_retry_invalid:
+                invalid_retries += 1
+                continue
+            error = AIInvalidReply if exc.result == Result.INVALID_REPLY else AIUnavailable
+            raise error(execution) from exc
 
-    return AIResult(data=data, execution=log(result=Result.OK, **measured))
+        if pacer is not None:
+            used = (reply.input_tokens or 0) + (reply.output_tokens or 0)
+            pacer.record(used or estimate)
+        measured = {
+            "duration_ms": _ms(started),
+            "input_tokens": reply.input_tokens,
+            "output_tokens": reply.output_tokens,
+            "raw_output": reply.text,
+        }
+        try:
+            data = schema.model_validate_json(reply.text)
+        except ValidationError as exc:
+            code = "EMPTY_REPLY" if not reply.text.strip() else "SCHEMA_INVALID"
+            execution = log(result=Result.INVALID_REPLY, error_code=code, **measured)
+            if invalid_retries < settings.AI_INVALID_REPLY_RETRIES:
+                invalid_retries += 1
+                continue
+            raise AIInvalidReply(execution) from exc
+
+        return AIResult(data=data, execution=log(result=Result.OK, **measured))
 
 
 def _ms(started: float) -> int:

@@ -130,3 +130,8 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 GROQ_MODEL = os.environ.get("GROQ_MODEL") or "openai/gpt-oss-120b"
 GROQ_MODEL_FAST = os.environ.get("GROQ_MODEL_FAST") or "openai/gpt-oss-20b"
 AI_TIMEOUT_SECONDS = 30
+# Free-tier limits (KAN-71).
+AI_TOKENS_PER_MINUTE = 8000
+AI_RATE_LIMIT_RETRIES = 2
+AI_INVALID_REPLY_RETRIES = 1
+AI_MAX_RETRY_WAIT_SECONDS = 10  # longest a person on a screen waits for a retry
