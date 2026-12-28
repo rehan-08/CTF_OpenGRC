@@ -121,5 +121,10 @@ def _write_plan(plan, password_hash):
 
 def _write_answer_key(path: Path, plan):
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"seed": plan.seed, "generator": "seed_demo/1", "planted": list(plan.answer_key)}
+    payload = {"seed": plan.seed, "generator": "seed_demo/2", "planted": list(plan.answer_key)}
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    ai_dir = path.parent / "ai_cases"
+    ai_dir.mkdir(parents=True, exist_ok=True)
+    for case in plan.ai_cases:
+        (ai_dir / case.filename).write_bytes(case.content)

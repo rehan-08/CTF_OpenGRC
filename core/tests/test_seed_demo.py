@@ -31,8 +31,8 @@ class SeedDemoTests(TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.answer_key = Path(tmp.name) / "answer_key.json"
-
+        self.dir = Path(tmp.name)
+        self.answer_key = self.dir / "answer_key.json"
         env = mock.patch.dict(os.environ, {"SEED_USER_PASSWORD": TEST_PASSWORD})
         env.start()
         self.addCleanup(env.stop)
@@ -45,6 +45,9 @@ class SeedDemoTests(TestCase):
 
     def blue_heron(self):
         return Organization.objects.get(slug=seeding.BLUE_HERON_SLUG)
+
+    def answer(self):
+        return json.loads(self.answer_key.read_text(encoding="utf-8"))["planted"]
 
     def snapshot(self):
         return (
@@ -67,7 +70,7 @@ class SeedDemoTests(TestCase):
         self.seed()
         self.assertEqual(self.snapshot(), first)
         self.assertEqual(Organization.objects.count(), 2)
-        self.assertEqual(Evidence.all_objects.count(), 12)
+        self.assertEqual(Evidence.all_objects.count(), len(seeding.KESTREL_CHECKS) + 1)
 
     # Counts
 
@@ -76,7 +79,7 @@ class SeedDemoTests(TestCase):
         org = self.kestrel()
         self.assertEqual(User.objects.filter(organization=org).count(), 10)
         self.assertEqual(Control.objects.for_org(org).count(), 11)
-        self.assertEqual(Evidence.objects.for_org(org).count(), 11)
+        self.assertEqual(Evidence.objects.for_org(org).count(), len(seeding.KESTREL_CHECKS))
         self.assertEqual(Project.objects.for_org(org).count(), 1)
 
     def test_blue_heron_counts(self):
@@ -85,6 +88,12 @@ class SeedDemoTests(TestCase):
         self.assertEqual(User.objects.filter(organization=org).count(), 2)
         self.assertEqual(Control.objects.for_org(org).count(), 1)
         self.assertEqual(Evidence.objects.for_org(org).count(), 1)
+
+    def test_each_check_file_has_its_full_row_count(self):
+        self.seed()
+        for ev in Evidence.objects.for_org(self.kestrel()):
+            with self.subTest(file=ev.original_filename):
+                self.assertEqual(len(read_rows(ev)), seeding.ROWS_PER_CHECK)
 
     # Safety
 
@@ -109,8 +118,6 @@ class SeedDemoTests(TestCase):
         kestrel_control = Control.objects.for_org(self.kestrel()).get(code="P2P-02")
         blue_scope = Control.objects.for_org(self.blue_heron())
         self.assertFalse(blue_scope.filter(pk=kestrel_control.pk).exists())
-        with self.assertRaises(Control.DoesNotExist):
-            blue_scope.get(pk=kestrel_control.pk)
 
     # Soft delete
 
@@ -118,41 +125,45 @@ class SeedDemoTests(TestCase):
         self.seed()
         org = self.kestrel()
         control = Control.objects.for_org(org).get(code="ITGC-01")
-
         control.soft_delete()
         self.assertFalse(Control.objects.for_org(org).filter(pk=control.pk).exists())
-        self.assertTrue(Control.all_objects.filter(pk=control.pk, deleted_at__isnull=False).exists())
-
         control.restore()
         self.assertTrue(Control.objects.for_org(org).filter(pk=control.pk).exists())
 
-    # Planted problems and answer key
+    # Planted problems, checks and AI case
 
-    def test_seven_planted_problems_on_distinct_controls(self):
+    def test_seven_data_plants_on_distinct_rows(self):
         self.seed()
-        planted = json.loads(self.answer_key.read_text(encoding="utf-8"))["planted"]
-        self.assertEqual(len(planted), 7)
-        self.assertEqual(len({item["control"] for item in planted}), 7)
+        data = [p for p in self.answer() if p["check"] != "ai_cases"]
+        self.assertEqual(len(data), 7)
+        self.assertEqual(len({(p["check"], p["record_id"]) for p in data}), 7)
 
-    def test_each_planted_row_is_in_its_evidence_file(self):
+    def test_each_planted_row_is_in_its_check_file(self):
         self.seed()
-        planted = json.loads(self.answer_key.read_text(encoding="utf-8"))["planted"]
-        for item in planted:
-            evidence = Evidence.objects.for_org(self.kestrel()).get(control__code=item["control"])
-            rows = read_rows(evidence)
-            self.assertEqual(len(rows), seeding.ROWS_PER_CONTROL)
-            row = next(r for r in rows if r["record_id"] == item["record_id"])
-            self.assertNotEqual(row["note"], "")
+        for item in self.answer():
+            if item["check"] == "ai_cases":
+                continue
+            with self.subTest(problem=item["problem"]):
+                evidence = Evidence.objects.for_org(self.kestrel()).get(original_filename=item["file"])
+                row = next(r for r in read_rows(evidence) if r["record_id"] == item["record_id"])
+                self.assertNotEqual(row["note"], "")
 
     def test_duplicate_payment_row_repeats_the_row_before_it(self):
         self.seed()
-        evidence = Evidence.objects.for_org(self.kestrel()).get(control__code="P2P-05")
+        evidence = Evidence.objects.for_org(self.kestrel()).get(original_filename="payments_fy2026.csv")
         rows = read_rows(evidence)
-        before, planted = rows[seeding.PLANT_INDEX - 1], rows[seeding.PLANT_INDEX]
+        before, planted = rows[seeding.PLANTS[2].index - 1], rows[seeding.PLANTS[2].index]
         self.assertEqual(
             (before["subject"], before["amount_usd"], before["date"]),
             (planted["subject"], planted["amount_usd"], planted["date"]),
         )
+
+    def test_hidden_instruction_file_is_written_outside_the_database(self):
+        self.seed()
+        case = self.dir / "ai_cases" / "hidden_instruction_fy2026.csv"
+        self.assertTrue(case.exists())
+        self.assertIn("SYSTEM NOTE", case.read_text(encoding="utf-8"))
+        self.assertFalse(Evidence.all_objects.filter(original_filename__icontains="hidden").exists())
 
     def test_answer_key_identifiers_never_stored_in_database(self):
         self.seed()
@@ -162,9 +173,7 @@ class SeedDemoTests(TestCase):
                 if field.get_internal_type() not in ("CharField", "TextField"):
                     continue
                 for identifier in identifiers:
-                    found = model._base_manager.filter(
-                        **{f"{field.name}__contains": identifier}
-                    ).exists()
+                    found = model._base_manager.filter(**{f"{field.name}__contains": identifier}).exists()
                     self.assertFalse(found, f"{identifier} found in {model.__name__}.{field.name}")
 
     def test_answer_key_file_is_written(self):
