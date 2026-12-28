@@ -104,7 +104,7 @@ The `qcluster` process runs as its own container from the same image.
 - The command finishes in under 2 minutes.
 - It refuses to run without `SEED_USER_PASSWORD`.
 
-Counts: Kestrel has 10 users, 11 controls and 11 evidence records. Blue Heron has 2 users, 1 control and 1 evidence record.
+Counts: Kestrel has 10 users, 11 controls and 5 evidence files, one per data check (payments, vendors, approvals, purchase orders, leavers). Blue Heron has 2 users, 1 control and 1 evidence file. One AI test file with a hidden instruction is written to .local/ai_cases/.
 
 Seven planted problems sit on P2P-02, P2P-04, P2P-05, P2P-06, INV-02, ITGC-02 and ITGC-03. The answer key is written to `.local/answer_key.json`, which is listed in `.gitignore`. Only the scorer reads it. It is never stored in the database or served by any view.
 
