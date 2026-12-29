@@ -64,6 +64,12 @@ def invite_create(request):
     if request.method == "POST" and form.is_valid():
         email = form.cleaned_data["email"]
         organization = request.user.organization
+        pending = Invite.objects.for_org(organization).filter(
+            email=email, accepted_at__isnull=True, expires_at__gt=timezone.now()
+        ).exists()
+        if pending:
+            form.add_error("email", "An invite for this email is already pending.")
+            return render(request, "accounts/invite_form.html", {"form": form})
         raw = create_invite(
             organization=organization,
             email=email,
