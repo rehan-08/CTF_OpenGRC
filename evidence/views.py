@@ -9,6 +9,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
+from core.audit import record
 from core.models import Control, Evidence, User
 from core.permissions import role_required
 from evidence.checks import ACCEPTED_EXTENSIONS, MAX_BYTES, EvidenceRejected, validate
@@ -77,6 +78,8 @@ def evidence_upload(request, pk):
                             evidence.file.storage.delete(evidence.file.name)
                         form.add_error("file", DUPLICATE_MESSAGE)
                     else:
+                        record("evidence.uploaded", actor=request.user, organization=org,
+                               target=evidence, detected_type=result.detected)
                         return redirect(reverse("controls:detail", args=[control.pk]))
 
     return render(request, "evidence/upload.html", {"form": form, "control": control})

@@ -13,6 +13,7 @@ import re
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 
+from core.audit import record
 from core.models import Evidence, User
 from core.permissions import ALL_ROLES, role_required
 
@@ -39,6 +40,7 @@ def evidence_file(request, pk):
     if request.user.role == User.Role.BUSINESS_USER:
         queryset = queryset.filter(control__owner=request.user)
     evidence = get_object_or_404(queryset, pk=pk, status=Evidence.Status.CLEAN)
+    record("evidence.downloaded", actor=request.user, organization=org, target=evidence)
 
     detected = evidence.detected_type
     content_type = (

@@ -15,6 +15,7 @@ from accounts.services import (
     hash_token,
     record_failed_login,
 )
+from core.audit import record
 from core.models import Invite, User
 from core.permissions import CAN_MANAGE_USERS, role_required
 
@@ -43,10 +44,12 @@ def login_view(request):
         if user is not None:
             clear_failed_logins(user)
             login(request, user)
+            record("auth.login.succeeded", actor=user, organization=user.organization)
             return redirect(settings.LOGIN_REDIRECT_URL)
 
         if candidate is not None and not candidate.is_locked():
             record_failed_login(candidate.pk)
+            record("auth.login.failed", organization=candidate.organization, target=candidate)
         form.add_error(None, GENERIC_LOGIN_ERROR)
 
     return render(request, "accounts/login.html", {"form": form})
@@ -78,6 +81,7 @@ def invite_create(request):
         )
         link = request.build_absolute_uri(reverse("accounts:invite_accept", args=[raw]))
         async_task("notifications.emails.send_invite_email", email, link, organization.name)
+        record("invite.created", actor=request.user, organization=organization, role=form.cleaned_data["role"])
         return render(
             request,
             "accounts/invite_form.html",
