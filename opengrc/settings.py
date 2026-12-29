@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "controls",
     "notifications",
     "evidence",
+    "audit",
 ]
 
 MIDDLEWARE = [

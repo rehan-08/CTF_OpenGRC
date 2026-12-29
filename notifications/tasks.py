@@ -9,7 +9,8 @@ from datetime import date, timedelta
 from django.utils import timezone
 from django_q.tasks import async_task
 
-from core.models import Action, User
+from audit.models import Action
+from core.models import User
 from notifications.emails import send_reminder_email
 from notifications.models import ReminderLog
 

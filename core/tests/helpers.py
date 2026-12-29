@@ -1,3 +1,4 @@
+from audit.models import Action, Issue
 from core.models import Control, Organization, Project, ProjectType, User
 
 FAST_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
@@ -48,4 +49,19 @@ def make_control(org, code, owner=None):
         code=code,
         title=f"Control {code}",
         owner=owner,
+    )
+
+
+def make_issue(org, title="Test issue", severity="High", project=None, control=None):
+    project = project or make_project(org)
+    return Issue.objects.create(
+        organization=org, project=project, control=control, title=title, severity=severity,
+    )
+
+
+def make_action(*, organization, owner, title, due_date, status="OPEN", issue=None):
+    issue = issue or make_issue(organization)
+    return Action.objects.create(
+        organization=organization, issue=issue, owner=owner,
+        title=title, due_date=due_date, status=status,
     )

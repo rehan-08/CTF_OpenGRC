@@ -4,8 +4,9 @@ from unittest.mock import patch
 from django.core import mail
 from django.test import TestCase, override_settings
 
-from core.models import Action, User
-from core.tests.helpers import FAST_HASHERS, make_org, make_user
+from audit.models import Action
+from core.models import User
+from core.tests.helpers import FAST_HASHERS, make_action, make_org, make_user
 from notifications.tasks import send_action_reminders, send_owner_reminder
 
 TODAY = date(2026, 12, 18)
@@ -18,7 +19,7 @@ class ReminderTests(TestCase):
         self.owner = make_user(self.org, "lucy@kestrel.example", User.Role.BUSINESS_USER)
 
     def action(self, days, title="Confirm bank change", owner=None, status=Action.Status.OPEN):
-        return Action.objects.create(
+        return make_action(
             organization=self.org,
             owner=owner or self.owner,
             title=title,

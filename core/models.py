@@ -226,22 +226,3 @@ class Invite(OrgScopedModel):
     def is_usable(self, now=None):
         now = now or timezone.now()
         return self.accepted_at is None and self.expires_at > now
-
-
-class Action(OrgScopedModel):
-    """An action assigned to an owner. Drives the reminder emails (KAN-61)."""
-
-    class Status(models.TextChoices):
-        OPEN = "OPEN", "Open"
-        DONE = "DONE", "Done"
-
-    control = models.ForeignKey(
-        Control, on_delete=models.PROTECT, null=True, blank=True, related_name="actions"
-    )
-    owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="owned_actions")
-    title = models.CharField(max_length=200)
-    due_date = models.DateField()
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
-
-    class Meta:
-        ordering = ["due_date"]

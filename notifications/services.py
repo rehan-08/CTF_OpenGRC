@@ -1,31 +1,29 @@
-"""Action assignment (KAN-61). Creates the action and queues the email through django-q2.
+"""Action assignment (KAN-61). Creates an action under an Issue and queues the email.
 
-Assigning the same open action twice (same owner, title and due date) returns
-the existing action and queues no second email.
+Assigning the same open action to the same owner under the same issue twice
+returns the existing action and queues no second email.
 """
 from django_q.tasks import async_task
 
-from core.models import Action
+from audit.models import Action
 
 
-def assign_action(*, organization, owner, title, due_date, control=None):
+def assign_action(*, organization, owner, title, due_date, issue):
     if owner.organization_id != organization.pk:
         raise ValueError("An action can only be assigned to a user in the same organization.")
+    if issue.organization_id != organization.pk:
+        raise ValueError("The issue must belong to the same organization.")
 
     existing = (
         Action.objects.for_org(organization)
-        .filter(owner=owner, title=title, due_date=due_date, status=Action.Status.OPEN)
+        .filter(issue=issue, owner=owner, title=title, due_date=due_date, status=Action.Status.OPEN)
         .first()
     )
     if existing is not None:
         return existing
 
     action = Action.objects.create(
-        organization=organization,
-        owner=owner,
-        title=title,
-        due_date=due_date,
-        control=control,
+        organization=organization, issue=issue, owner=owner, title=title, due_date=due_date,
     )
     async_task(
         "notifications.emails.send_assignment_email",
