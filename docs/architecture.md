@@ -150,3 +150,12 @@ Migrations run before `web` starts. Setup steps are in README.md (a Docker Compo
 | D-3 | Malware scanning: none in this build, only Python checks. Is that acceptable for the security CTF? | Mentor |
 | D-4 | Login throttling with a cache versus a package such as django-axes | Team |
 | D-5 | Evidence retention period | Mentor |
+
+## Security controls for the audit chain and evidence (KAN-59, KAN-69)
+
+- **Organization links:** every audit model refuses a link to a row in another organization (save raises `ValueError`). Tests cover each link.
+- **Ratings and rounds:** risk, issue and sample ratings must be on the project type's scale, and a testing round must be one the project type allows. Enforced on save.
+- **Action belongs to an Issue:** an action cannot exist without an issue, and the issue must be in the same organization.
+- **Evidence download:** only CLEAN evidence is served. Another organization's file, or a business user's file on another owner's control, returns 404. The content type is the one detected at upload. Only PNG and JPG are shown inline. Responses send `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and `Cache-Control: private, no-store`.
+- **Request size:** a request whose declared body is over 11 MB (10 MB file plus form overhead) gets 413 before the view runs. Production must also cap the body at the reverse proxy (for example, nginx `client_max_body_size 11m`), because requests without a declared length are not covered by the application check.
+- **Not yet built:** the audit pages (list, create, detail), the Report, custom fields, and the preview link on the control page.
