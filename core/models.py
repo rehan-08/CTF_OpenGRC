@@ -1,7 +1,8 @@
-"""Shared models (KAN-59, KAN-62, KAN-63). Every business model is scoped to an organization."""
+"""Shared models (KAN-59, KAN-62, KAN-63, KAN-69). Every business model is scoped to an organization."""
 import uuid
 
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils import timezone
@@ -28,7 +29,6 @@ class User(AbstractUser):
     email = models.EmailField(unique=True)
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="users")
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.BUSINESS_USER)
-    # Lockout (KAN-62): 5 failures within 15 minutes lock the account for 15 minutes.
     failed_login_count = models.PositiveSmallIntegerField(default=0)
     first_failed_at = models.DateTimeField(null=True, blank=True)
     locked_until = models.DateTimeField(null=True, blank=True)
@@ -85,13 +85,60 @@ class OrgScopedModel(models.Model):
         self.save(update_fields=["deleted_at", "updated_at"])
 
 
-class Project(OrgScopedModel):
-    class ProjectType(models.TextChoices):
-        AUDIT = "audit", "Audit"
-        RISK = "risk", "Risk assessment"
+class ProjectType(OrgScopedModel):
+    """Editable project type (KAN-59). Owned by one organization. Sets the labels,
+    rating scale and testing rounds that the project's screens use."""
 
+    name = models.CharField(max_length=100)
+    code = models.SlugField(max_length=50)
+    control_label = models.CharField(max_length=50, default="Control")
+    rating_scale = models.JSONField(
+        default=list, help_text='Ratings, for example ["Low", "Medium", "High"]'
+    )
+    testing_rounds = models.JSONField(
+        default=list, help_text='Testing rounds, for example ["Round 1", "Round 2"]'
+    )
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "code"],
+                condition=Q(deleted_at__isnull=True),
+                name="uniq_live_project_type_code",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        errors = {}
+        for field in ("rating_scale", "testing_rounds"):
+            values = getattr(self, field)
+            if not isinstance(values, list) or not values or not all(
+                isinstance(v, str) and v.strip() for v in values
+            ):
+                errors[field] = 'Enter a non-empty list of names, for example ["A", "B"].'
+                continue
+            cleaned = [v.strip() for v in values]
+            if len({v.lower() for v in cleaned}) != len(cleaned):
+                errors[field] = "Names must be unique."
+                continue
+            setattr(self, field, cleaned)
+        if errors:
+            raise ValidationError(errors)
+
+    def allows_rating(self, value):
+        return value in self.rating_scale
+
+    def allows_round(self, value):
+        return value in self.testing_rounds
+
+
+class Project(OrgScopedModel):
     name = models.CharField(max_length=200)
-    project_type = models.CharField(max_length=20, choices=ProjectType.choices, default=ProjectType.AUDIT)
+    project_type = models.ForeignKey(ProjectType, on_delete=models.PROTECT, related_name="projects")
     fiscal_year = models.PositiveSmallIntegerField()
 
     class Meta:
@@ -99,6 +146,11 @@ class Project(OrgScopedModel):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if self.project_type.organization_id != self.organization_id:
+            raise ValueError("A project type must belong to the same organization as the project.")
+        super().save(*args, **kwargs)
 
 
 class Control(OrgScopedModel):
@@ -112,15 +164,21 @@ class Control(OrgScopedModel):
     class Meta:
         ordering = ["code"]
         constraints = [
+            # Codes are unique per project, so next year's audit can reuse P2P-01.
             models.UniqueConstraint(
-                fields=["organization", "code"],
+                fields=["project", "code"],
                 condition=Q(deleted_at__isnull=True),
-                name="uniq_live_control_code_per_org",
+                name="uniq_live_control_code_per_project",
             ),
         ]
 
     def __str__(self):
         return f"{self.code} {self.title}"
+
+    def save(self, *args, **kwargs):
+        if self.project.organization_id != self.organization_id:
+            raise ValueError("A control must belong to the same organization as its project.")
+        super().save(*args, **kwargs)
 
 
 class Evidence(OrgScopedModel):
@@ -142,6 +200,14 @@ class Evidence(OrgScopedModel):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            # The same file cannot be stored twice on one control (database backstop).
+            models.UniqueConstraint(
+                fields=["control", "sha256"],
+                condition=Q(deleted_at__isnull=True),
+                name="uniq_live_evidence_hash_per_control",
+            ),
+        ]
 
 
 class Invite(OrgScopedModel):
