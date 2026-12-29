@@ -136,6 +136,9 @@ class Evidence(OrgScopedModel):
     sha256 = models.CharField(max_length=64)
     size_bytes = models.PositiveBigIntegerField()
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    detected_type = models.CharField(max_length=10, blank=True)
+    type_mismatch = models.BooleanField(default=False)
+    extracted_text = models.TextField(blank=True)
 
     class Meta:
         ordering = ["-created_at"]

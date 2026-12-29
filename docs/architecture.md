@@ -79,7 +79,7 @@ Not built yet: the sign-off rule (nobody signs as reviewer on work they signed a
 - CSRF protection on every form. HTMX requests send the CSRF token in a header.
 - Django ORM only. No SQL built from strings. CI rejects `.raw(` and `cursor.execute` with f-strings.
 - Django templates escape output. A Content-Security-Policy header blocks inline scripts.
-- Uploads: 25 MB limit. Allowed types PDF, DOCX, PNG, JPEG and CSV, detected from the file's content and never its extension. CSV must pass a strict parse (UTF-8, header row, equal column counts). Files are stored under random names in a private directory.
+- Uploads: 10 MB limit (KAN-69 v2.3). Allowed types PDF, TXT, EML, CSV, XLSX, PNG and JPG, detected from the file's content and never its name. Text is extracted only from PDF, TXT, EML and CSV, with Python libraries. PNG, JPG and XLSX are stored but never read, and there is no OCR. Extracted text is saved unchanged. Files are stored under random names with no extension.
 - Downloads go through a view that checks role and organization, then sends `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
 - Secrets come from environment variables. The app refuses to start without `SECRET_KEY` outside development.
 - Logs never contain passwords, tokens, session data, file contents or full email addresses.

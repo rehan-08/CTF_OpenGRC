@@ -6,3 +6,4 @@ django-q2==1.11.1
 django-picklefield==3.4.0
 gunicorn==23.0.0
 whitenoise==6.9.0
+pypdf==7.4.2
