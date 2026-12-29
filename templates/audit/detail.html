@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; Back</a>
+<h1 class="h4 mt-2 mb-3">{{ title }}</h1>
+<dl class="row bg-white p-3">
+{% for label, value in fields %}
+  <dt class="col-sm-3">{{ label }}</dt>
+  <dd class="col-sm-9">{{ value|default:"-" }}</dd>
+{% endfor %}
+</dl>
+{% endblock %}

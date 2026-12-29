@@ -42,6 +42,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "opengrc.middleware.SecurityHeadersMiddleware",
 ]
 
 ROOT_URLCONF = "opengrc.urls"
@@ -100,6 +101,10 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+if not DEBUG:
+    # HTTPS is enforced by the proxy (DevOps item).
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "controls:list"
 

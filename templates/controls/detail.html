@@ -4,4 +4,24 @@
 <a href="{% url 'controls:list' %}">&larr; Controls</a>
 <h1 class="h4 mt-2">{{ control.code }} {{ control.title }}</h1>
 <p class="text-muted">Project: {{ control.project.name }} | Owner: {{ control.owner.email|default:"unassigned" }}</p>
+
+<div class="d-flex justify-content-between align-items-center mt-4 mb-2">
+  <h2 class="h6 mb-0">Evidence</h2>
+  <a class="btn btn-sm btn-outline-primary" href="{% url 'evidence:upload' control.pk %}">Upload</a>
+</div>
+<table class="table table-sm bg-white">
+  <thead><tr><th>File</th><th>Type</th><th>Status</th><th>Uploaded</th></tr></thead>
+  <tbody>
+  {% for ev in control.evidence.all %}
+    <tr>
+      <td>{% if ev.status == "CLEAN" %}<a href="{% url 'evidence:file' ev.pk %}">{{ ev.original_filename }}</a>{% else %}{{ ev.original_filename }}{% endif %}</td>
+      <td>{{ ev.detected_type|default:"-" }}</td>
+      <td>{{ ev.get_status_display }}</td>
+      <td>{{ ev.created_at|date:"Y-m-d" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No evidence yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
 {% endblock %}
