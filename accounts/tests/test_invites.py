@@ -8,11 +8,12 @@ from django.utils import timezone
 
 from accounts.services import create_invite, hash_token
 from core.models import Invite, User
-from core.tests.helpers import FAST_HASHERS, make_org, make_user
+from core.tests.helpers import FAST_HASHERS, make_org, make_user, run_queued
 
 NEW_PASSWORD = "a-strong-passphrase-2026"
 
 
+@patch("notifications.invite_mail.async_task", new=run_queued)
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
 class InviteCreateTests(TestCase):
     def setUp(self):
@@ -35,7 +36,7 @@ class InviteCreateTests(TestCase):
 
     def test_email_failure_still_shows_the_link_and_keeps_the_invite(self):
         self.client.force_login(self.admin)
-        with patch("accounts.views.send_invite_email", side_effect=OSError("relay down")):
+        with patch("accounts.views.queue_invite_email", side_effect=OSError("relay down")):
             r = self.client.post(self.url, {"email": "new@kestrel.example", "role": "auditor"})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "could not be sent")

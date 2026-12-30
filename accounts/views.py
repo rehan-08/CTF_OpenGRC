@@ -20,7 +20,7 @@ from accounts.services import (
 from core.audit import record
 from core.models import Invite, User
 from core.permissions import CAN_MANAGE_USERS, role_required
-from notifications.emails import send_invite_email
+from notifications.invite_mail import queue_invite_email
 
 # Same message for wrong password, unknown email, locked and deactivated accounts.
 GENERIC_LOGIN_ERROR = "The email or password is incorrect."
@@ -86,7 +86,7 @@ def invite_create(request):
         # Sent in this request, best effort. The link is never queued, because the
         # task table would keep it. Only the token's hash is stored.
         try:
-            send_invite_email(email, link, organization.name)
+            queue_invite_email(email, link, organization.name)
             mailed = True
         except Exception:
             mailed = False

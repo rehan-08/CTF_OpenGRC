@@ -65,3 +65,11 @@ def make_action(*, organization, owner, title, due_date, status="OPEN", issue=No
         organization=organization, issue=issue, owner=owner,
         title=title, due_date=due_date, status=status,
     )
+
+
+def run_queued(name, *args, **kwargs):
+    """Run a django-q task inline. Used by tests that check what the task sends."""
+    import importlib
+
+    module_name, func_name = name.rsplit(".", 1)
+    return getattr(importlib.import_module(module_name), func_name)(*args, **kwargs)

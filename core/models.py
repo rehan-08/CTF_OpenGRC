@@ -85,6 +85,15 @@ class OrgScopedModel(models.Model):
         self.save(update_fields=["deleted_at", "updated_at"])
 
 
+class CustomFieldsMixin(models.Model):
+    """Answers to the custom fields defined on the project type (KAN-59)."""
+
+    custom_values = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        abstract = True
+
+
 class ProjectType(OrgScopedModel):
     """Editable project type (KAN-59). Owned by one organization. Sets the labels,
     rating scale and testing rounds that the project's screens use."""
@@ -108,6 +117,26 @@ class ProjectType(OrgScopedModel):
                 name="uniq_live_project_type_code",
             ),
         ]
+
+    labels = models.JSONField(
+        default=dict, blank=True,
+        help_text='Names per record type, for example {"risk": "Hazard"}',
+    )
+    custom_fields = models.JSONField(
+        default=list, blank=True,
+        help_text="Custom field definitions (see core/custom_fields.py).",
+    )
+
+    DEFAULT_LABELS = {
+        "objective": "Objective", "risk": "Risk", "control": "Control",
+        "control_test": "Control test", "sample": "Sample",
+        "issue": "Issue", "action": "Action",
+    }
+
+    def label(self, key):
+        if key == "control":
+            return (self.labels or {}).get(key) or self.control_label
+        return (self.labels or {}).get(key) or self.DEFAULT_LABELS.get(key, key)
 
     def __str__(self):
         return self.name

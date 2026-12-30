@@ -142,6 +142,11 @@ EMAIL_USE_TLS = False
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "openGRC <no-reply@opengrc.example>")
 
 # Background jobs (KAN-67): django-q2 with the PostgreSQL ORM as broker.
+# Fernet key: invite links are sealed with it while they wait in the job queue.
+INVITE_MAIL_KEY = os.environ.get("INVITE_MAIL_KEY", "")
+if not INVITE_MAIL_KEY and not DEBUG:
+    raise ImproperlyConfigured("INVITE_MAIL_KEY must be set (a Fernet key).")
+
 Q_CLUSTER = {
     "name": "opengrc",
     "workers": 2,

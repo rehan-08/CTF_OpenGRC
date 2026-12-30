@@ -7,3 +7,5 @@ django-picklefield==3.4.0
 gunicorn==23.0.0
 whitenoise==6.9.0
 pypdf==7.4.2
+cryptography==51.0.1
+pgvector==0.5.1

@@ -11,8 +11,9 @@ the project type does not allow. Uniqueness is also enforced by the database.
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from pgvector.django import VectorField
 
-from core.models import Control, Evidence, OrgScopedModel, Project, User
+from core.models import Control, CustomFieldsMixin, Evidence, OrgScopedModel, Project, User
 
 
 def _same_org(instance, label, related):
@@ -32,7 +33,7 @@ class Result(models.TextChoices):
     FAIL = "FAIL", "Fail"
 
 
-class Objective(OrgScopedModel):
+class Objective(CustomFieldsMixin, OrgScopedModel):
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="objectives")
     code = models.CharField(max_length=20)
     title = models.CharField(max_length=200)
@@ -53,7 +54,7 @@ class Objective(OrgScopedModel):
         super().save(*args, **kwargs)
 
 
-class Risk(OrgScopedModel):
+class Risk(CustomFieldsMixin, OrgScopedModel):
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="risks")
     objective = models.ForeignKey(
         Objective, on_delete=models.PROTECT, null=True, blank=True, related_name="risks"
@@ -96,7 +97,7 @@ class Risk(OrgScopedModel):
         self.controls.set(controls)
 
 
-class ControlTest(OrgScopedModel):
+class ControlTest(CustomFieldsMixin, OrgScopedModel):
     control = models.ForeignKey(Control, on_delete=models.PROTECT, related_name="control_tests")
     round = models.CharField(max_length=50)  # must be in the project type's testing rounds
     tester = models.ForeignKey(User, on_delete=models.PROTECT, related_name="tests_performed")
@@ -126,7 +127,7 @@ class ControlTest(OrgScopedModel):
         super().save(*args, **kwargs)
 
 
-class Sample(OrgScopedModel):
+class Sample(CustomFieldsMixin, OrgScopedModel):
     control_test = models.ForeignKey(ControlTest, on_delete=models.PROTECT, related_name="samples")
     evidence = models.ForeignKey(Evidence, on_delete=models.PROTECT, related_name="samples")
     sample_ref = models.CharField(max_length=50)
@@ -151,7 +152,7 @@ class Sample(OrgScopedModel):
         super().save(*args, **kwargs)
 
 
-class Issue(OrgScopedModel):
+class Issue(CustomFieldsMixin, OrgScopedModel):
     class Status(models.TextChoices):
         OPEN = "OPEN", "Open"
         REMEDIATED = "REMEDIATED", "Remediated"
@@ -172,6 +173,8 @@ class Issue(OrgScopedModel):
         User, on_delete=models.PROTECT, null=True, blank=True, related_name="owned_issues"
     )
     due_date = models.DateField(null=True, blank=True)
+    # Embedding of the issue text, for finding similar past issues (pgvector).
+    embedding = VectorField(dimensions=768, null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -195,7 +198,7 @@ class Issue(OrgScopedModel):
         super().save(*args, **kwargs)
 
 
-class Action(OrgScopedModel):
+class Action(CustomFieldsMixin, OrgScopedModel):
     """An action belongs to an Issue (mentor review). Drives the reminder emails (KAN-61)."""
 
     class Status(models.TextChoices):
