@@ -1,14 +1,14 @@
-"""Audit pages (KAN-59). Thin: login and role at the edge, lookups through
-core.scoping, the work in audit.services. Project types still save in their
-view; they move to services in the next ticket."""
+"""Audit pages (KAN-59). Thin: login at the edge. Every record lookup goes through
+core.scoping first (another organization's record is 404), then the role (403).
+The rules and the writes live in audit.services."""
 import csv
 import io
 
 from django.contrib.auth.decorators import login_required
-from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.views.decorators.http import require_POST
 
 from audit import services
 from audit.forms import (ActionForm, ControlTestForm, CustomFieldMixin, IssueForm,
@@ -21,11 +21,21 @@ from core.permissions import CAN_MANAGE_USERS, CAN_VIEW_ALL_CONTROLS, require_ro
 from core.scoping import get_scoped_or_404, scoped_queryset
 from core.services.errors import Conflict, InvalidInput
 
-R = User.Role
 READ_ROLES = CAN_VIEW_ALL_CONTROLS
-WRITE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR})
+WRITE_ROLES = services.WRITE_ROLES
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
+LIST_URLS = {
+    "objective": "audit:objective_list",
+    "risk": "audit:risk_list",
+    "control_test": "audit:control_test_list",
+    "sample": "audit:sample_list",
+    "issue": "audit:issue_list",
+    "action": "audit:action_list",
+}
+
+
+# Shared helpers -------------------------------------------------------------
 
 def _list(request, *, title, headers, objects, cells, detail_name, create_name=None):
     rows = [(reverse(detail_name, args=[o.pk]), cells(o)) for o in objects]
@@ -36,17 +46,45 @@ def _list(request, *, title, headers, objects, cells, detail_name, create_name=N
     })
 
 
-def _detail(request, model, pk, *, title, list_url, fields):
+def _detail(request, model, pk, *, key, title, fields):
     obj = get_scoped_or_404(model, request.user, pk=pk)   # another organization: 404
     require_role(request.user, READ_ROLES)                 # then the role: 403
+    role = request.user.role
     return render(request, "audit/detail.html", {
-        "title": title, "back": list_url, "fields": fields(obj),
+        "title": title, "back": reverse(LIST_URLS[key]), "fields": fields(obj),
+        "obj": obj, "key": key,
+        "edit_url": reverse(f"audit:{key}_edit", args=[obj.pk]) if role in WRITE_ROLES else None,
+        "can_delete": role in services.DELETE_ROLES,
     })
 
 
-def _custom_rows(obj, project_type, entity):
-    return [(d["label"], obj.custom_values.get(d["key"], ""))
-            for d in definitions_for(project_type, entity)]
+def _edit(request, model, pk, form_class, key, *, title, update):
+    obj = get_scoped_or_404(model, request.user, pk=pk)   # lookup first (404)
+    require_role(request.user, WRITE_ROLES)                # then the role (403)
+    mixin = issubclass(form_class, CustomFieldMixin)
+    kwargs = {"organization": request.user.organization, "instance": obj}
+    if mixin:
+        kwargs["project_id"] = obj.project_id              # the project never changes on edit
+    form = form_class(request.POST or None, **kwargs)
+    # Only the editable fields reach the page (defence in depth; the service checks again).
+    keep = set(services.EDITABLE[key]) | {"expected_version"}
+    for name in list(form.fields):
+        if name not in keep and not name.startswith("cf_"):
+            del form.fields[name]
+    form.fields["expected_version"].initial = str(obj.version)
+    detail_url = reverse(f"audit:{key}_detail", args=[pk])
+
+    if request.method == "POST" and form.is_valid():
+        changes = {name: form.cleaned_data[name] for name in services.EDITABLE[key]}
+        extra = {"custom_values": form.custom_values} if mixin else {}
+        try:
+            update(request.user, pk, expected_version=form.cleaned_data["expected_version"],
+                   **extra, **changes)
+        except (InvalidInput, Conflict) as error:
+            form.add_error(None, str(error))
+        else:
+            return redirect(detail_url)
+    return _page(request, form, title=f"Edit {title}", back=detail_url)
 
 
 def _form_for(request, form_class):
@@ -60,12 +98,21 @@ def _page(request, form, *, title, back):
     return render(request, "audit/form.html", {"form": form, "title": title, "back": back})
 
 
+def _notice(request, message, *, back, status):
+    return render(request, "audit/notice.html", {"message": message, "back": back}, status=status)
+
+
+def _custom_rows(obj, project_type, entity):
+    return [(d["label"], obj.custom_values.get(d["key"], ""))
+            for d in definitions_for(project_type, entity)]
+
+
 def _cell(value):
     text = "" if value is None else str(value)
     return "'" + text if text.startswith(FORMULA_PREFIXES) else text
 
 
-# Objectives
+# Objectives ------------------------------------------------------------------
 
 @role_required(*READ_ROLES)
 def objective_list(request):
@@ -94,13 +141,18 @@ def objective_create(request):
 
 @login_required
 def objective_detail(request, pk):
-    return _detail(request, Objective, pk, title="Objective",
-                   list_url=reverse("audit:objective_list"),
+    return _detail(request, Objective, pk, key="objective", title="Objective",
                    fields=lambda o: [("Code", o.code), ("Title", o.title),
                                      ("Description", o.description), ("Project", o.project.name)])
 
 
-# Risks
+@login_required
+def objective_edit(request, pk):
+    return _edit(request, Objective, pk, ObjectiveForm, "objective",
+                 title="objective", update=services.update_objective)
+
+
+# Risks -----------------------------------------------------------------------
 
 @role_required(*READ_ROLES)
 def risk_list(request):
@@ -133,7 +185,7 @@ def risk_create(request):
 
 @login_required
 def risk_detail(request, pk):
-    return _detail(request, Risk, pk, title="Risk", list_url=reverse("audit:risk_list"),
+    return _detail(request, Risk, pk, key="risk", title="Risk",
                    fields=lambda r: [
                        ("Code", r.code), ("Title", r.title), ("Description", r.description),
                        ("Project", r.project.name), ("Likelihood", r.likelihood),
@@ -142,7 +194,12 @@ def risk_detail(request, pk):
                    ] + _custom_rows(r, r.project.project_type, "risk"))
 
 
-# Control tests
+@login_required
+def risk_edit(request, pk):
+    return _edit(request, Risk, pk, RiskForm, "risk", title="risk", update=services.update_risk)
+
+
+# Control tests ---------------------------------------------------------------
 
 @role_required(*READ_ROLES)
 def control_test_list(request):
@@ -174,8 +231,7 @@ def control_test_create(request):
 
 @login_required
 def control_test_detail(request, pk):
-    return _detail(request, ControlTest, pk, title="Control test",
-                   list_url=reverse("audit:control_test_list"),
+    return _detail(request, ControlTest, pk, key="control_test", title="Control test",
                    fields=lambda t: [
                        ("Control", f"{t.control.code} {t.control.title}"), ("Round", t.round),
                        ("Result", t.get_result_display()), ("Tester", t.tester.email),
@@ -183,15 +239,20 @@ def control_test_detail(request, pk):
                    ])
 
 
-# Samples
+@login_required
+def control_test_edit(request, pk):
+    return _edit(request, ControlTest, pk, ControlTestForm, "control_test",
+                 title="control test", update=services.update_control_test)
+
+
+# Samples ---------------------------------------------------------------------
 
 @role_required(*READ_ROLES)
 def sample_list(request):
     samples = scoped_queryset(Sample, request.user).select_related("control_test__control")
     return _list(request, title="Samples", headers=["Reference", "Control", "Result"],
                  objects=samples,
-                 cells=lambda s: [s.sample_ref, s.control_test.control.code,
-                                  s.get_result_display()],
+                 cells=lambda s: [s.sample_ref, s.control_test.control.code, s.get_result_display()],
                  detail_name="audit:sample_detail", create_name="audit:sample_create")
 
 
@@ -214,7 +275,7 @@ def sample_create(request):
 
 @login_required
 def sample_detail(request, pk):
-    return _detail(request, Sample, pk, title="Sample", list_url=reverse("audit:sample_list"),
+    return _detail(request, Sample, pk, key="sample", title="Sample",
                    fields=lambda s: [
                        ("Reference", s.sample_ref), ("Control test", str(s.control_test)),
                        ("Evidence", s.evidence.original_filename),
@@ -222,7 +283,13 @@ def sample_detail(request, pk):
                    ])
 
 
-# Issues
+@login_required
+def sample_edit(request, pk):
+    return _edit(request, Sample, pk, SampleForm, "sample", title="sample",
+                 update=services.update_sample)
+
+
+# Issues ----------------------------------------------------------------------
 
 @role_required(*READ_ROLES)
 def issue_list(request):
@@ -230,8 +297,7 @@ def issue_list(request):
     return _list(request, title="Issues",
                  headers=["Title", "Severity", "Status", "Owner", "Due"], objects=issues,
                  cells=lambda i: [i.title, i.severity, i.get_status_display(),
-                                  i.owner.email if i.owner else "unassigned",
-                                  i.due_date or "-"],
+                                  i.owner.email if i.owner else "unassigned", i.due_date or "-"],
                  detail_name="audit:issue_detail", create_name="audit:issue_create")
 
 
@@ -256,7 +322,7 @@ def issue_create(request):
 
 @login_required
 def issue_detail(request, pk):
-    return _detail(request, Issue, pk, title="Issue", list_url=reverse("audit:issue_list"),
+    return _detail(request, Issue, pk, key="issue", title="Issue",
                    fields=lambda i: [
                        ("Title", i.title), ("Description", i.description),
                        ("Project", i.project.name),
@@ -266,7 +332,13 @@ def issue_detail(request, pk):
                    ] + _custom_rows(i, i.project.project_type, "issue"))
 
 
-# Actions
+@login_required
+def issue_edit(request, pk):
+    return _edit(request, Issue, pk, IssueForm, "issue", title="issue",
+                 update=services.update_issue)
+
+
+# Actions ---------------------------------------------------------------------
 
 @role_required(*READ_ROLES)
 def action_list(request):
@@ -281,6 +353,7 @@ def action_list(request):
 @role_required(*WRITE_ROLES)
 def action_create(request):
     form = ActionForm(request.POST or None, organization=request.user.organization)
+    form.fields.pop("status", None)          # a new action always starts Open
     list_url = reverse("audit:action_list")
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
@@ -296,14 +369,20 @@ def action_create(request):
 
 @login_required
 def action_detail(request, pk):
-    return _detail(request, Action, pk, title="Action", list_url=reverse("audit:action_list"),
+    return _detail(request, Action, pk, key="action", title="Action",
                    fields=lambda a: [
                        ("Title", a.title), ("Issue", a.issue.title), ("Owner", a.owner.email),
                        ("Due", a.due_date), ("Status", a.get_status_display()),
                    ])
 
 
-# Project types (still saved in the view; next ticket moves them to services)
+@login_required
+def action_edit(request, pk):
+    return _edit(request, Action, pk, ActionForm, "action", title="action",
+                 update=services.update_action)
+
+
+# Project types (admin only) ---------------------------------------------------
 
 @role_required(*CAN_MANAGE_USERS)
 def project_type_list(request):
@@ -317,37 +396,61 @@ def project_type_list(request):
 def project_type_create(request):
     org = request.user.organization
     form = ProjectTypeForm(request.POST or None, instance=ProjectType(organization=org))
+    list_url = reverse("audit:project_type_list")
     if request.method == "POST" and form.is_valid():
+        fields = {name: form.cleaned_data[name] for name in services.EDITABLE["project_type"]}
         try:
-            with transaction.atomic():
-                project_type = form.save()
-        except IntegrityError:
-            form.add_error("code", "A project type with this code already exists.")
+            services.create_project_type(request.user, **fields)
+        except (InvalidInput, Conflict) as error:
+            form.add_error(None, str(error))
         else:
-            record("project_type.created", actor=request.user, organization=org,
-                   target=project_type)
-            return redirect(reverse("audit:project_type_list"))
-    return _page(request, form, title="New project type",
-                 back=reverse("audit:project_type_list"))
+            return redirect(list_url)
+    return _page(request, form, title="New project type", back=list_url)
 
 
 @login_required
 def project_type_edit(request, pk):
-    project_type = get_scoped_or_404(ProjectType, request.user, pk=pk)
-    require_role(request.user, CAN_MANAGE_USERS)
+    project_type = get_scoped_or_404(ProjectType, request.user, pk=pk)   # 404 first
+    require_role(request.user, CAN_MANAGE_USERS)                         # then 403
     form = ProjectTypeForm(request.POST or None, instance=project_type)
+    form.fields["expected_version"].initial = str(project_type.version)
+    list_url = reverse("audit:project_type_list")
     if request.method == "POST" and form.is_valid():
+        changes = {name: form.cleaned_data[name] for name in services.EDITABLE["project_type"]}
         try:
-            with transaction.atomic():
-                form.save()
-        except IntegrityError:
-            form.add_error("code", "A project type with this code already exists.")
+            services.update_project_type(request.user, pk,
+                                         expected_version=form.cleaned_data["expected_version"],
+                                         **changes)
+        except (InvalidInput, Conflict) as error:
+            form.add_error(None, str(error))
         else:
-            record("project_type.updated", actor=request.user,
-                   organization=request.user.organization, target=project_type)
-            return redirect(reverse("audit:project_type_list"))
-    return _page(request, form, title=f"Edit {project_type.name}",
-                 back=reverse("audit:project_type_list"))
+            return redirect(list_url)
+    return _page(request, form, title=f"Edit {project_type.name}", back=list_url)
+
+
+# Delete and restore (POST only, so a link cannot change anything) -------------
+
+@login_required
+@require_POST
+def record_delete(request, model_key, pk):
+    try:
+        services.delete_record(request.user, model_key=model_key, pk=pk,
+                               expected_version=request.POST.get("expected_version", ""))
+    except (InvalidInput, Conflict) as error:
+        status = 409 if isinstance(error, Conflict) else 400
+        return _notice(request, str(error), back=reverse(LIST_URLS[model_key]), status=status)
+    return redirect(reverse(LIST_URLS[model_key]))
+
+
+@login_required
+@require_POST
+def record_restore(request, model_key, pk):
+    try:
+        services.restore_record(request.user, model_key=model_key, pk=pk)
+    except (InvalidInput, Conflict) as error:
+        status = 409 if isinstance(error, Conflict) else 400
+        return _notice(request, str(error), back=reverse(LIST_URLS[model_key]), status=status)
+    return redirect(reverse(LIST_URLS[model_key]))
 
 
 # Report (CSV, read roles only, formula-safe, audited, labels from the project type)

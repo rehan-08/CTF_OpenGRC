@@ -1,5 +1,6 @@
-"""Forms for the audit pages (KAN-59). Every related-record choice is limited
-to the signed-in user's organization. Custom fields come from the project type."""
+"""Forms for the audit pages (KAN-59). Every related-record choice is limited to
+the signed-in user's organization. Each form carries expected_version, so an
+edit can be checked against the record version."""
 import uuid
 
 from django import forms
@@ -11,6 +12,8 @@ from core.models import Control, Evidence, Project, ProjectType, User
 
 
 class OrgScopedForm(forms.ModelForm):
+    expected_version = forms.CharField(widget=forms.HiddenInput, required=False)
+
     def __init__(self, *args, organization, **kwargs):
         super().__init__(*args, **kwargs)
         self.organization = organization
@@ -30,10 +33,9 @@ class OrgScopedForm(forms.ModelForm):
 
 
 class CustomFieldMixin:
-    """Adds the project type's custom fields to a form and stores the answers."""
+    """Adds the project type's custom fields to a form and keeps the answers."""
 
     entity = None
-    project_field = "project"
 
     def __init__(self, *args, organization, project_id=None, **kwargs):
         super().__init__(*args, organization=organization, **kwargs)
@@ -113,10 +115,12 @@ class SampleForm(OrgScopedForm):
 class ActionForm(OrgScopedForm):
     class Meta:
         model = Action
-        fields = ["issue", "owner", "title", "due_date"]
+        fields = ["issue", "owner", "title", "due_date", "status"]
 
 
 class ProjectTypeForm(forms.ModelForm):
+    expected_version = forms.CharField(widget=forms.HiddenInput, required=False)
+
     class Meta:
         model = ProjectType
         fields = ["name", "code", "control_label", "rating_scale", "testing_rounds",

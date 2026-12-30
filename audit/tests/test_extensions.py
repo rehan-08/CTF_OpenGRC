@@ -79,7 +79,8 @@ class AuditExtensionTests(TestCase):
                 "rating_scale": json.dumps(["Low", "Medium", "High"]),
                 "testing_rounds": json.dumps(["Round 1", "Round 2"]),
                 "labels": json.dumps({"risk": "Hazard"}),
-                "custom_fields": json.dumps([CHOICE])}
+                "custom_fields": json.dumps([CHOICE]),
+                "expected_version": str(self.project_type.version)}
         data.update(changes)
         return data
 
@@ -194,7 +195,7 @@ class AuditExtensionTests(TestCase):
         self.assertEqual(self.project_type.label("risk"), "Hazard")
         self.assertEqual(self.project_type.label("issue"), "Issue")
         self.assertEqual(self.project_type.custom_fields, [CHOICE])
-        self.assertTrue(AuditEvent.objects.filter(action="project_type.updated").exists())
+        self.assertTrue(AuditEvent.objects.filter(action="audit.project_type.updated").exists())
 
     def test_auditor_cannot_edit_project_types(self):
         self.client.force_login(self.auditor)
