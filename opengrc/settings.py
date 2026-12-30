@@ -167,3 +167,6 @@ STATIC_ROOT = BASE_DIR / "staticfiles"  # collectstatic target for WhiteNoise
 MEDIA_ROOT = BASE_DIR / "private_media"  # not served by any URL route
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# AI features are optional. The core app must run a full audit with this off.
+AI_ENABLED = os.environ.get("AI_ENABLED", "0") == "1"

@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Controls{% endblock %}
 {% block content %}
-<h1 class="h4 mb-3">Controls</h1>
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h4 mb-0">Controls</h1>
+  {% if can_write %}<a class="btn btn-primary btn-sm" href="{% url 'controls:create' %}">New control</a>{% endif %}
+</div>
 <table class="table table-sm bg-white">
   <thead><tr><th>Code</th><th>Title</th><th>Owner</th></tr></thead>
   <tbody>

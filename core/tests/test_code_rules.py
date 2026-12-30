@@ -19,7 +19,6 @@ MANAGER = re.compile(r"\.(all_objects|objects)\b")
 VIEW_FILES = {"views.py", "downloads.py"}
 LEGACY_TO_MIGRATE = {
     "accounts/views.py",
-    "controls/views.py",
     "evidence/downloads.py",
     "evidence/views.py",
 }

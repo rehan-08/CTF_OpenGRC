@@ -4,7 +4,7 @@ from django.views.generic import RedirectView
 
 urlpatterns = [
     path("", RedirectView.as_view(pattern_name="controls:list", permanent=False)),
-    path("admin/", admin.site.urls),
+    path("django-admin/", admin.site.urls),
     path("", include("accounts.urls")),
     path("controls/", include("controls.urls")),
     path("", include("evidence.urls")),

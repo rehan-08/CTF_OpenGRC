@@ -69,12 +69,20 @@ class OrgScopedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    version = models.PositiveIntegerField(default=1)
 
     objects = LiveManager()
     all_objects = AllRowsManager()
 
     class Meta:
         abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            # Bump on every update. Concurrent edits compare this number.
+            type(self).all_objects.filter(pk=self.pk).update(version=models.F("version") + 1)
+            self.version = type(self).all_objects.values_list("version", flat=True).get(pk=self.pk)
+        super().save(*args, **kwargs)
 
     def soft_delete(self):
         self.deleted_at = timezone.now()

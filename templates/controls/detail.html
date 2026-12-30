@@ -3,6 +3,7 @@
 {% block content %}
 <a href="{% url 'controls:list' %}">&larr; Controls</a>
 <h1 class="h4 mt-2">{{ control.code }} {{ control.title }}</h1>
+{% if can_write %}<a class="btn btn-sm btn-outline-secondary mb-2" href="{% url 'controls:edit' control.pk %}">Edit</a>{% endif %}
 <p class="text-muted">Project: {{ control.project.name }} | Owner: {{ control.owner.email|default:"unassigned" }}</p>
 
 <div class="d-flex justify-content-between align-items-center mt-4 mb-2">
