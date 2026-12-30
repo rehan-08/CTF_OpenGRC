@@ -1,21 +1,21 @@
 """Evidence download and preview (KAN-69).
 
-Rules:
-- Only CLEAN evidence is served. Pending or rejected rows return 404.
-- Same visibility as the control. Another organization's file is 404.
-  A business user gets 404 for a control they do not own.
-- The content type comes from the type detected at upload, never from the file name.
+- Only CLEAN evidence is served. Pending or rejected rows are 404.
+- Visibility follows the control. Another organization's file is 404. A business
+  user's file on a control they do not own is 404.
+- The content type is the one detected at upload, never the file name's.
 - Only PNG and JPG are shown inline. Everything else is an attachment.
 - Responses forbid sniffing and scripting, and are never cached.
 """
 import re
 
+from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 
 from core.audit import record
 from core.models import Evidence, User
-from core.permissions import ALL_ROLES, role_required
+from core.scoping import scoped_queryset
 
 INLINE_TYPES = {"png": "image/png", "jpg": "image/jpeg"}
 DOWNLOAD_TYPES = {
@@ -33,21 +33,18 @@ def _download_name(original):
     return base.lstrip(".") or "evidence"
 
 
-@role_required(*ALL_ROLES)
+@login_required
 def evidence_file(request, pk):
-    org = request.user.organization
-    queryset = Evidence.objects.for_org(org).select_related("control")
+    queryset = scoped_queryset(Evidence, request.user).select_related("control")
     if request.user.role == User.Role.BUSINESS_USER:
         queryset = queryset.filter(control__owner=request.user)
     evidence = get_object_or_404(queryset, pk=pk, status=Evidence.Status.CLEAN)
-    record("evidence.downloaded", actor=request.user, organization=org, target=evidence)
+    record("evidence.downloaded", actor=request.user, organization=request.user.organization,
+           target=evidence)
 
     detected = evidence.detected_type
-    content_type = (
-        INLINE_TYPES.get(detected)
-        or DOWNLOAD_TYPES.get(detected)
-        or "application/octet-stream"
-    )
+    content_type = (INLINE_TYPES.get(detected) or DOWNLOAD_TYPES.get(detected)
+                    or "application/octet-stream")
     try:
         handle = evidence.file.open("rb")
     except FileNotFoundError as error:

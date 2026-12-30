@@ -18,9 +18,10 @@ RAW_SQL = re.compile(r"\.raw\(|\.extra\(|\bcursor\(|\.execute\(")
 MANAGER = re.compile(r"\.(all_objects|objects)\b")
 VIEW_FILES = {"views.py", "downloads.py"}
 LEGACY_TO_MIGRATE = {
+    # accounts/views.py: pre-authentication lookups (login by email, invite by token).
+    # The user is not signed in yet, so these cannot be scoped to an organization.
+    # They move into accounts/services.py in a later ticket (architecture section 7).
     "accounts/views.py",
-    "evidence/downloads.py",
-    "evidence/views.py",
 }
 
 
