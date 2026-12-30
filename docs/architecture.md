@@ -57,7 +57,7 @@ Soft delete: deleting sets `deleted_at`. The default manager hides deleted rows.
 
 ## 5. Accounts and roles
 
-- **Sign-in:** email and password with Django's built-in authentication and sessions. No JWT and no SSO. Sessions expire after 12 hours of inactivity and are renewed on each request. Logout is `POST /logout/` only.
+- **Sign-in:** email and password with Django's built-in authentication and sessions. No JWT and no SSO. Sessions expire after 8 hours of inactivity and are renewed on each request. Logout is `POST /logout/` only.
 - **Lockout:** five failed attempts within 15 minutes lock the account for 15 minutes. A locked account, an unknown email and a wrong password all return the same message.
 - **Deactivated users:** cannot sign in. Their rows and history are kept.
 - **Invites:** an admin invites a user by email. The link is single use, expires after 7 days, and only its SHA-256 hash is stored. The link is also shown on screen once. The email is sent by the django-q2 worker to the local test inbox (Mailpit).

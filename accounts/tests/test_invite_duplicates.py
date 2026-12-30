@@ -1,27 +1,32 @@
-from unittest.mock import patch
+from urllib.parse import urlparse
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from core.models import Invite, User
 from core.tests.helpers import FAST_HASHERS, make_org, make_user
 
 
+def path_of(link):
+    return urlparse(link).path
+
+
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
-class DuplicateInviteTests(TestCase):
+class ReplacingInviteTests(TestCase):
     def setUp(self):
         self.org = make_org("kestrel")
         self.admin = make_user(self.org, "dana@kestrel.example", User.Role.ADMIN)
         self.client.force_login(self.admin)
         self.url = reverse("accounts:invite_create")
 
-    @patch("accounts.views.async_task")
-    def test_second_pending_invite_for_the_same_email_is_refused(self, task):
+    def test_a_newer_invite_replaces_the_pending_one(self):
         data = {"email": "new@kestrel.example", "role": "auditor"}
-        first = self.client.post(self.url, data)
-        second = self.client.post(self.url, data)
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(second.status_code, 200)
-        self.assertContains(second, "already pending")
-        self.assertEqual(Invite.objects.filter(email="new@kestrel.example").count(), 1)
-        self.assertEqual(task.call_count, 1)
+        first = self.client.post(self.url, data).context["link"]
+        second = self.client.post(self.url, data).context["link"]
+        self.assertEqual(self.client.get(path_of(first)).status_code, 400)
+        self.assertEqual(self.client.get(path_of(second)).status_code, 200)
+        pending = Invite.objects.filter(
+            email="new@kestrel.example", accepted_at__isnull=True, expires_at__gt=timezone.now()
+        )
+        self.assertEqual(pending.count(), 1)

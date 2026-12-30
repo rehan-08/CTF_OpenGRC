@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core import mail
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -19,31 +20,36 @@ class InviteCreateTests(TestCase):
         self.admin = make_user(self.org, "dana@kestrel.example", User.Role.ADMIN)
         self.url = reverse("accounts:invite_create")
 
-    @patch("accounts.views.async_task")
-    def test_admin_creates_invite_shows_link_and_queues_email(self, task):
+    def test_admin_creates_invite_shows_link_and_emails_it_in_this_request(self):
         self.client.force_login(self.admin)
         r = self.client.post(self.url, {"email": "new@kestrel.example", "role": "auditor"})
         self.assertEqual(r.status_code, 200)
         link = r.context["link"]
         token = link.rstrip("/").split("/")[-1]
-
         invite = Invite.objects.get(email="new@kestrel.example")
         self.assertEqual(invite.token_hash, hash_token(token))
-        self.assertNotEqual(invite.token_hash, token)  # raw token is not stored
-        self.assertEqual(invite.organization, self.org)
-        task.assert_called_once()
-        self.assertEqual(task.call_args.args[0], "notifications.emails.send_invite_email")
+        self.assertNotEqual(invite.token_hash, token)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["new@kestrel.example"])
+        self.assertIn(link, mail.outbox[0].body)
 
-    @patch("accounts.views.async_task")
-    def test_invalid_email_creates_nothing(self, task):
+    def test_email_failure_still_shows_the_link_and_keeps_the_invite(self):
+        self.client.force_login(self.admin)
+        with patch("accounts.views.send_invite_email", side_effect=OSError("relay down")):
+            r = self.client.post(self.url, {"email": "new@kestrel.example", "role": "auditor"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "could not be sent")
+        self.assertIn("/invites/", r.context["link"])
+        self.assertTrue(Invite.objects.filter(email="new@kestrel.example").exists())
+
+    def test_invalid_email_creates_nothing(self):
         self.client.force_login(self.admin)
         r = self.client.post(self.url, {"email": "not-an-email", "role": "auditor"})
         self.assertEqual(r.status_code, 200)
         self.assertFalse(Invite.objects.exists())
-        task.assert_not_called()
+        self.assertEqual(len(mail.outbox), 0)
 
-    @patch("accounts.views.async_task")
-    def test_existing_account_email_is_refused(self, task):
+    def test_existing_account_email_is_refused(self):
         self.client.force_login(self.admin)
         r = self.client.post(self.url, {"email": "dana@kestrel.example", "role": "viewer"})
         self.assertContains(r, "already exists")
@@ -54,8 +60,7 @@ class InviteCreateTests(TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertIn(reverse("accounts:login"), r["Location"])
 
-    @patch("accounts.views.async_task")
-    def test_each_role_except_admin_gets_forbidden(self, task):
+    def test_each_role_except_admin_gets_forbidden(self):
         for role in User.Role:
             if role == User.Role.ADMIN:
                 continue
@@ -75,9 +80,7 @@ class InviteAcceptTests(TestCase):
         self.admin = make_user(self.org, "dana@kestrel.example", User.Role.ADMIN)
 
     def new_invite(self, email="new@kestrel.example", role="auditor"):
-        raw = create_invite(
-            organization=self.org, email=email, role=role, created_by=self.admin
-        )
+        raw = create_invite(organization=self.org, email=email, role=role, created_by=self.admin)
         return raw, reverse("accounts:invite_accept", args=[raw])
 
     def test_valid_link_creates_account_in_inviting_org_with_role(self):
@@ -106,8 +109,7 @@ class InviteAcceptTests(TestCase):
     def test_expired_link_is_refused(self):
         raw, url = self.new_invite()
         Invite.all_objects.filter(token_hash=hash_token(raw)).update(
-            expires_at=timezone.now() - timedelta(days=1)
-        )
+            expires_at=timezone.now() - timedelta(days=1))
         self.assertEqual(self.client.get(url).status_code, 400)
 
     def test_unknown_token_is_refused(self):
@@ -126,8 +128,7 @@ class InviteAcceptTests(TestCase):
     def test_weak_password_creates_nothing(self):
         _, url = self.new_invite()
         r = self.client.post(url, {
-            "first_name": "A", "last_name": "B",
-            "password": "short", "password_confirm": "short",
+            "first_name": "A", "last_name": "B", "password": "short", "password_confirm": "short",
         })
         self.assertEqual(r.status_code, 200)
         self.assertFalse(User.objects.filter(email="new@kestrel.example").exists())

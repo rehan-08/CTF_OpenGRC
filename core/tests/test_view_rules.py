@@ -65,8 +65,7 @@ class ViewRuleMatrixTests(TestCase):
 
     # Wrong role
 
-    @patch("accounts.views.async_task")
-    def test_invite_create_is_admin_only(self, task):
+    def test_invite_create_is_admin_only(self):
         for role in User.Role:
             with self.subTest(role=role.value):
                 user = self.role_user(role)

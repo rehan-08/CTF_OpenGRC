@@ -78,7 +78,33 @@ if not DATABASES["default"]["PASSWORD"]:
 
 AUTH_USER_MODEL = "core.User"
 
+def _parse_peppers(raw):
+    peppers = {}
+    for item in (part.strip() for part in raw.split(",")):
+        if not item:
+            continue
+        version, _, secret = item.partition(":")
+        if not version.isdigit() or len(secret) < 32 or secret.startswith("replace"):
+            raise ImproperlyConfigured(
+                "PASSWORD_PEPPERS must look like 1:<at least 32 random characters>."
+            )
+        peppers[version] = secret.encode("utf-8")
+    return peppers
+
+
+PASSWORD_PEPPERS = _parse_peppers(os.environ.get("PASSWORD_PEPPERS", ""))
+PASSWORD_PEPPER_CURRENT = os.environ.get("PASSWORD_PEPPER_CURRENT", "")
+if not PASSWORD_PEPPERS:
+    raise ImproperlyConfigured("PASSWORD_PEPPERS must be set (see .env.example).")
+if PASSWORD_PEPPER_CURRENT not in PASSWORD_PEPPERS:
+    raise ImproperlyConfigured(
+        "PASSWORD_PEPPER_CURRENT must name one of the PASSWORD_PEPPERS versions."
+    )
+
+# New passwords use the peppered hasher. Old Argon2 and PBKDF2 hashes still verify
+# and are re-hashed at the next successful sign-in (accounts/passwords.py).
 PASSWORD_HASHERS = [
+    "opengrc.hashers.PepperedArgon2Hasher",
     "django.contrib.auth.hashers.Argon2PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
 ]
@@ -94,8 +120,8 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 256 * 1024
 
 # Sessions (KAN-62). No JWT: the session is renewed on every request and
-# expires after 12 hours without activity.
-SESSION_COOKIE_AGE = 12 * 60 * 60
+# expires after 8 hours without activity.
+SESSION_COOKIE_AGE = 8 * 60 * 60
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"

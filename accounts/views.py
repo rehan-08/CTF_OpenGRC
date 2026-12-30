@@ -1,3 +1,5 @@
+import logging
+
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.hashers import make_password
@@ -6,9 +8,9 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from django_q.tasks import async_task
 
 from accounts.forms import AcceptInviteForm, InviteForm, LoginForm
+from accounts.passwords import upgrade_password_if_needed
 from accounts.services import (
     clear_failed_logins,
     create_invite,
@@ -18,6 +20,7 @@ from accounts.services import (
 from core.audit import record
 from core.models import Invite, User
 from core.permissions import CAN_MANAGE_USERS, role_required
+from notifications.emails import send_invite_email
 
 # Same message for wrong password, unknown email, locked and deactivated accounts.
 GENERIC_LOGIN_ERROR = "The email or password is incorrect."
@@ -42,6 +45,7 @@ def login_view(request):
             user = authenticate(request, username=candidate.username, password=password)
 
         if user is not None:
+            upgrade_password_if_needed(user, password)
             clear_failed_logins(user)
             login(request, user)
             record("auth.login.succeeded", actor=user, organization=user.organization)
@@ -67,12 +71,11 @@ def invite_create(request):
     if request.method == "POST" and form.is_valid():
         email = form.cleaned_data["email"]
         organization = request.user.organization
-        pending = Invite.objects.for_org(organization).filter(
-            email=email, accepted_at__isnull=True, expires_at__gt=timezone.now()
-        ).exists()
-        if pending:
-            form.add_error("email", "An invite for this email is already pending.")
-            return render(request, "accounts/invite_form.html", {"form": form})
+        now = timezone.now()
+        # A newer invite replaces any pending one for this address: the older link stops working.
+        superseded = Invite.objects.for_org(organization).filter(
+            email=email, accepted_at__isnull=True, expires_at__gt=now
+        ).update(expires_at=now)
         raw = create_invite(
             organization=organization,
             email=email,
@@ -80,13 +83,21 @@ def invite_create(request):
             created_by=request.user,
         )
         link = request.build_absolute_uri(reverse("accounts:invite_accept", args=[raw]))
-        async_task("notifications.emails.send_invite_email", email, link, organization.name)
-        record("invite.created", actor=request.user, organization=organization, role=form.cleaned_data["role"])
-        return render(
-            request,
-            "accounts/invite_form.html",
-            {"form": InviteForm(), "link": link, "invited": email},
-        )
+        # Sent in this request, best effort. The link is never queued, because the
+        # task table would keep it. Only the token's hash is stored.
+        try:
+            send_invite_email(email, link, organization.name)
+            mailed = True
+        except Exception:
+            mailed = False
+            logging.getLogger("opengrc.accounts").warning(
+                "invite email failed", extra={"event": "invite.email_failed"}
+            )
+        record("invite.created", actor=request.user, organization=organization,
+               role=form.cleaned_data["role"], superseded=superseded, mailed=mailed)
+        return render(request, "accounts/invite_form.html", {
+            "form": InviteForm(), "link": link, "invited": email, "emailed": mailed,
+        })
     return render(request, "accounts/invite_form.html", {"form": form})
 
 
