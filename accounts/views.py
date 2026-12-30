@@ -3,7 +3,7 @@ import logging
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.hashers import make_password
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -110,24 +110,41 @@ def invite_accept(request, token):
     if invite is None or not invite.is_usable():
         return render(request, "accounts/invite_accept.html", {"invalid": True}, status=400)
 
+    # An account with this email already exists (for example it was created after the
+    # invite was sent). Say so clearly, and leave this invite unused. Usernames are
+    # unique across the whole database, so this check covers every organization.
+    if User._base_manager.filter(email__iexact=invite.email).exists():
+        return render(request, "accounts/invite_accept.html", {
+            "invalid": True,
+            "message": "An account with this email already exists. Sign in instead.",
+        }, status=409)
+
     form = AcceptInviteForm(request.POST or None, email=invite.email)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            # Single use: only one request can flip accepted_at from NULL.
-            claimed = Invite.all_objects.filter(
-                pk=invite.pk, accepted_at__isnull=True
-            ).update(accepted_at=timezone.now())
-            if claimed:
-                user = User(
-                    username=invite.email,
-                    email=invite.email,
-                    first_name=form.cleaned_data["first_name"],
-                    last_name=form.cleaned_data["last_name"],
-                    organization=invite.organization,
-                    role=invite.role,
-                )
-                user.set_password(form.cleaned_data["password"])
-                user.save()
+        try:
+            with transaction.atomic():
+                # Single use: only one request can flip accepted_at from NULL.
+                claimed = Invite.all_objects.filter(
+                    pk=invite.pk, accepted_at__isnull=True
+                ).update(accepted_at=timezone.now())
+                if claimed:
+                    user = User(
+                        username=invite.email,
+                        email=invite.email,
+                        first_name=form.cleaned_data["first_name"],
+                        last_name=form.cleaned_data["last_name"],
+                        organization=invite.organization,
+                        role=invite.role,
+                    )
+                    user.set_password(form.cleaned_data["password"])
+                    user.save()
+        except IntegrityError:
+            # Another request created the account after the check above. The whole
+            # step was rolled back, so the invite is still unused.
+            return render(request, "accounts/invite_accept.html", {
+                "invalid": True,
+                "message": "An account with this email already exists. Sign in instead.",
+            }, status=409)
         if claimed:
             return redirect("accounts:login")
         return render(request, "accounts/invite_accept.html", {"invalid": True}, status=400)
