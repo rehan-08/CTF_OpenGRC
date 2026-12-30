@@ -3,6 +3,7 @@ the signed-in user's organization. Another organization's record is 404."""
 import csv
 import io
 
+from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
@@ -13,7 +14,8 @@ from audit.forms import ControlTestForm, IssueForm, RiskForm
 from audit.models import ControlTest, Issue, Risk
 from core.audit import record
 from core.models import User
-from core.permissions import CAN_VIEW_ALL_CONTROLS, role_required
+from core.permissions import CAN_VIEW_ALL_CONTROLS, require_role, role_required
+from core.scoping import get_scoped_or_404
 
 R = User.Role
 READ_ROLES = CAN_VIEW_ALL_CONTROLS                                   # business users get 403
@@ -33,7 +35,9 @@ def _list(request, *, title, headers, objects, cells, detail_name, create_name=N
 
 
 def _detail(request, model, pk, *, title, list_name, fields):
-    obj = get_object_or_404(model.objects.for_org(request.user.organization), pk=pk)
+    # Another organization's record is 404 before any role is checked.
+    obj = get_scoped_or_404(model, request.user, pk=pk)
+    require_role(request.user, READ_ROLES)
     return render(request, "audit/detail.html", {
         "title": title, "back": reverse(list_name), "fields": fields(obj),
     })
@@ -92,7 +96,7 @@ def risk_create(request):
                    list_name="audit:risk_list", action="risk")
 
 
-@role_required(*READ_ROLES)
+@login_required
 def risk_detail(request, pk):
     return _detail(
         request, Risk, pk, title="Risk", list_name="audit:risk_list",
@@ -127,7 +131,7 @@ def control_test_create(request):
                    extra={"tester": request.user})
 
 
-@role_required(*READ_ROLES)
+@login_required
 def control_test_detail(request, pk):
     return _detail(
         request, ControlTest, pk, title="Control test", list_name="audit:control_test_list",
@@ -160,7 +164,7 @@ def issue_create(request):
                    list_name="audit:issue_list", action="issue")
 
 
-@role_required(*READ_ROLES)
+@login_required
 def issue_detail(request, pk):
     return _detail(
         request, Issue, pk, title="Issue", list_name="audit:issue_list",

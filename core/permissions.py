@@ -28,3 +28,13 @@ def role_required(*allowed_roles):
         return wrapper
 
     return decorator
+
+
+def require_role(user, allowed_roles):
+    """Call after the record has been found in the user's organization.
+
+    Order matters: a record from another organization must answer 404 before the
+    role is checked, so the role check never reveals that the record exists.
+    """
+    if user.role not in frozenset(allowed_roles):
+        raise PermissionDenied
