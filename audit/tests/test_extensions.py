@@ -140,9 +140,10 @@ class AuditExtensionTests(TestCase):
         self.client.force_login(self.auditor)
         issue = make_issue(self.kestrel, project=self.project)
         with patch("notifications.services.async_task") as task:
-            r = self.client.post(reverse("audit:action_create"), {
-                "issue": issue.pk, "owner": self.owner.pk,
-                "title": "Send the callback form", "due_date": "2026-12-31"})
+            with self.captureOnCommitCallbacks(execute=True):
+                r = self.client.post(reverse("audit:action_create"), {
+                    "issue": issue.pk, "owner": self.owner.pk,
+                    "title": "Send the callback form", "due_date": "2026-12-31"})
         self.assertEqual(r.status_code, 302)
         self.assertEqual(Action.objects.get().issue, issue)
         task.assert_called_once()

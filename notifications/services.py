@@ -1,8 +1,12 @@
 """Action assignment (KAN-61). Creates an action under an Issue and queues the email.
 
+The email is queued only after the database commits, so a rolled-back save never
+sends mail about an action that does not exist.
+
 Assigning the same open action to the same owner under the same issue twice
 returns the existing action and queues no second email.
 """
+from django.db import transaction
 from django_q.tasks import async_task
 
 from audit.models import Action
@@ -25,12 +29,9 @@ def assign_action(*, organization, owner, title, due_date, issue):
     action = Action.objects.create(
         organization=organization, issue=issue, owner=owner, title=title, due_date=due_date,
     )
-    async_task(
+    recipient, name, org_name = owner.email, owner.get_full_name() or owner.username, organization.name
+    transaction.on_commit(lambda: async_task(
         "notifications.emails.send_assignment_email",
-        owner.email,
-        owner.get_full_name() or owner.username,
-        title,
-        due_date.isoformat(),
-        organization.name,
-    )
+        recipient, name, title, due_date.isoformat(), org_name,
+    ))
     return action

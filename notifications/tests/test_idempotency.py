@@ -55,10 +55,11 @@ class AssignmentIdempotencyTests(TestCase):
     def test_assigning_the_same_action_twice_creates_one_action_and_one_email(self):
         due = TODAY + timedelta(days=5)
         with patch("notifications.services.async_task") as task:
-            first = assign_action(organization=self.org, owner=self.owner,
-                                  title="Send vendor form", due_date=due, issue=self.issue)
-            second = assign_action(organization=self.org, owner=self.owner,
-                                   title="Send vendor form", due_date=due, issue=self.issue)
+            with self.captureOnCommitCallbacks(execute=True):
+                first = assign_action(organization=self.org, owner=self.owner,
+                                      title="Send vendor form", due_date=due, issue=self.issue)
+                second = assign_action(organization=self.org, owner=self.owner,
+                                       title="Send vendor form", due_date=due, issue=self.issue)
         self.assertEqual(first.pk, second.pk)
         self.assertEqual(Action.objects.filter(title="Send vendor form").count(), 1)
         self.assertEqual(task.call_count, 1)

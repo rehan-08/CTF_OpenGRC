@@ -1,29 +1,27 @@
 """Audit use cases (KAN-59, services layer).
 
 Views call these functions. Each one:
-  1. finds records through core.scoping (another organization's record is 404),
+  1. finds the record through core.scoping (another organization's record is 404),
   2. checks the role (403),
   3. saves through the model's own rules (a broken rule is 400),
-  4. writes one audit event in the same transaction (architecture D12),
-  5. on update, refuses a stale version (409).
+  4. writes the change and its audit event in one transaction (architecture D12),
+  5. on update, locks the row and refuses a stale version (409).
 
 Project types still save in their view; they move here in the next ticket.
 """
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import Http404
+from django.shortcuts import get_object_or_404
 
 from audit.models import ControlTest, Issue, Objective, Result, Risk, Sample
 from core.audit import record
-from core.permissions import CAN_VIEW_ALL_CONTROLS
-from core.scoping import get_scoped_or_404
+from core.models import User
+from core.scoping import scoped_queryset
 from core.services.errors import Conflict, InvalidInput
 from notifications.services import assign_action
 
-from core.models import User
-
 R = User.Role
-READ_ROLES = frozenset(CAN_VIEW_ALL_CONTROLS)
 WRITE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR})
 
 OBJECTIVE_EDITABLE = ("code", "title", "description")
@@ -54,14 +52,31 @@ def _message(error):
     return " ".join(error.messages)
 
 
-def _write(user, obj, verb, action, *, after=None, fields=None):
+def _short(value):
+    """Text for the history. A related record is stored as its id, never its text (no emails)."""
+    if value is None:
+        return ""
+    if hasattr(value, "_meta"):
+        value = value.pk
+    text = str(value)
+    return text if len(text) <= 200 else text[:197] + "..."
+
+
+def _history(old, obj, changed):
+    return {
+        field: {"old": _short(old.get(field)), "new": _short(getattr(obj, field))}
+        for field in changed
+    }
+
+
+def _write(user, obj, verb, action, *, after=None, changes=None):
     """Save the record and its audit event together. The model's rules run in save()."""
     try:
         with transaction.atomic():
             obj.save()
             if after is not None:
                 after(obj)
-            extra = {"fields": fields} if fields else {}
+            extra = {"changes": changes} if changes else {}
             record(f"audit.{action}.{verb}", actor=user, organization=user.organization,
                    target=obj, **extra)
     except ValidationError as error:
@@ -82,30 +97,37 @@ def _create(user, obj, action, *, after=None, custom_values=None):
 
 
 def _update(user, model, pk, *, expected_version, changes, editable, action, custom_values=None):
-    obj = get_scoped_or_404(model, user, pk=pk)   # another organization's record: 404
-    _require(user, WRITE_ROLES)                    # then the role: 403
-    try:
-        expected = int(expected_version)
-    except (TypeError, ValueError):
-        raise InvalidInput("The form is missing its version. Reload the page and try again.")
-    if expected != obj.version:
-        raise Conflict("This record was changed by someone else. Reload the page and try again.")
-    unknown = set(changes) - set(editable)
-    if unknown:
-        raise InvalidInput(f"These fields cannot be changed: {', '.join(sorted(unknown))}.")
-    if changes.get("owner") is not None:
-        _check_owner(changes["owner"])
-    changed = []
-    for field, value in changes.items():
-        if getattr(obj, field) != value:
-            setattr(obj, field, value)
-            changed.append(field)
-    if custom_values is not None and custom_values != obj.custom_values:
-        obj.custom_values = custom_values
-        changed.append("custom_values")
-    if not changed:
-        return obj
-    return _write(user, obj, "updated", action, fields=changed)
+    with transaction.atomic():
+        # Lookup first (404). The row is locked, so a concurrent edit waits here
+        # and then sees the new version.
+        obj = get_object_or_404(scoped_queryset(model, user).select_for_update(), pk=pk)
+        _require(user, WRITE_ROLES)  # then the role (403)
+        try:
+            expected = int(expected_version)
+        except (TypeError, ValueError):
+            raise InvalidInput("The form is missing its version. Reload the page and try again.")
+        if expected != obj.version:
+            raise Conflict("This record was changed by someone else. Reload the page and try again.")
+        unknown = set(changes) - set(editable)
+        if unknown:
+            raise InvalidInput(f"These fields cannot be changed: {', '.join(sorted(unknown))}.")
+        if changes.get("owner") is not None:
+            _check_owner(changes["owner"])
+
+        old, changed = {}, []
+        for field, value in changes.items():
+            current = getattr(obj, field)
+            if current != value:
+                old[field] = current
+                setattr(obj, field, value)
+                changed.append(field)
+        if custom_values is not None and custom_values != obj.custom_values:
+            old["custom_values"] = obj.custom_values
+            obj.custom_values = custom_values
+            changed.append("custom_values")
+        if not changed:
+            return obj
+        return _write(user, obj, "updated", action, changes=_history(old, obj, changed))
 
 
 # Objectives
@@ -163,8 +185,7 @@ def update_control_test(user, pk, *, expected_version, **changes):
 
 # Samples
 
-def create_sample(user, *, control_test, evidence, sample_ref,
-                  result=Result.NOT_TESTED, notes=""):
+def create_sample(user, *, control_test, evidence, sample_ref, result=Result.NOT_TESTED, notes=""):
     _require(user, WRITE_ROLES)
     _in_my_organization(user, control_test)
     _in_my_organization(user, evidence)
@@ -190,7 +211,7 @@ def update_issue(user, pk, *, expected_version, custom_values=None, **changes):
                    editable=ISSUE_EDITABLE, action="issue", custom_values=custom_values)
 
 
-# Actions (under an issue; the owner is emailed through the worker)
+# Actions (under an issue; the owner is emailed after the commit, through the worker)
 
 def create_action(user, *, issue, owner, title, due_date):
     _require(user, WRITE_ROLES)

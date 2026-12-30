@@ -144,7 +144,8 @@ class AuditServiceTests(TestCase):
     def test_action_is_created_and_the_owner_is_emailed(self):
         issue = make_issue(self.kestrel, project=self.project)
         with patch("notifications.services.async_task") as task:
-            action = services.create_action(self.auditor, issue=issue, owner=self.owner,
-                                            title="Send form", due_date=date(2026, 12, 25))
+            with self.captureOnCommitCallbacks(execute=True):
+                action = services.create_action(self.auditor, issue=issue, owner=self.owner,
+                                                title="Send form", due_date=date(2026, 12, 25))
         self.assertEqual(action.issue, issue)
         task.assert_called_once()

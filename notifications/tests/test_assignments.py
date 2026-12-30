@@ -23,14 +23,25 @@ class AssignActionTests(TestCase):
 
     @patch("notifications.services.async_task")
     def test_assignment_creates_action_under_the_issue_and_queues_email(self, task):
-        action = assign_action(
-            organization=self.kestrel, owner=self.owner, title="Confirm bank change",
-            due_date=date(2026, 12, 25), issue=self.issue,
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            action = assign_action(
+                organization=self.kestrel, owner=self.owner, title="Confirm bank change",
+                due_date=date(2026, 12, 25), issue=self.issue,
+            )
         self.assertEqual(action.issue, self.issue)
         self.assertEqual(Action.objects.get(pk=action.pk).owner, self.owner)
         task.assert_called_once()
         self.assertEqual(task.call_args.args[0], "notifications.emails.send_assignment_email")
+
+    @patch("notifications.services.async_task")
+    def test_email_is_queued_only_after_the_row_commits(self, task):
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            assign_action(organization=self.kestrel, owner=self.owner, title="Wait for commit",
+                          due_date=date(2026, 12, 25), issue=self.issue)
+        task.assert_not_called()
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0]()
+        task.assert_called_once()
 
     @patch("notifications.services.async_task")
     def test_owner_from_another_organization_is_refused(self, task):
