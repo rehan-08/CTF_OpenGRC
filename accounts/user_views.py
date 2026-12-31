@@ -45,3 +45,12 @@ def user_reactivate(request, pk):
 def user_role(request, pk):
     role = request.POST.get("role", "")
     return _run(request, lambda: services.update_user_role(request.user, pk, role=role))
+
+
+from django.contrib.auth.decorators import login_required  # noqa: E402
+
+
+@login_required
+def me(request):
+    """Your own profile (the endpoint list's GET /users/me, for any role)."""
+    return render(request, "accounts/me.html", {"profile": request.user})

@@ -201,3 +201,8 @@ LOGGING = {
 if "test" in __import__("sys").argv[1:2]:
     LOGGING["loggers"]["django.request"] = {"handlers": ["console"], "level": "ERROR", "propagate": False}
     # TEST_QUIET_REQUEST_LOGS
+
+
+# Control testing (KAN-66 gaps): plans, sign-offs, review notes.
+if "testing" not in INSTALLED_APPS:
+    INSTALLED_APPS += ["testing"]

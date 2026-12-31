@@ -24,6 +24,7 @@ from core.models import AuditEvent, Control, Evidence, ProjectType, User
 from core.scoping import restore_scoped, scoped_queryset
 from core.services.errors import Conflict, InvalidInput
 from notifications.services import assign_action, notify_assigned, notify_issue_published
+from testing.models import SignOff
 
 R = User.Role
 READ_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR, R.VIEWER})
@@ -174,7 +175,8 @@ def _create(user, obj, action, *, roles=WRITE_ROLES, after=None, custom_values=N
 
 
 def _update(user, model, pk, *, expected_version, changes, editable, action,
-            roles=WRITE_ROLES, custom_values=None, check=None, on_change=None, extra=None):
+            roles=WRITE_ROLES, custom_values=None, check=None, on_change=None, extra=None,
+            before_save=None):
     with transaction.atomic():
         # Lookup first (404). The row is locked, so a concurrent edit waits here.
         obj = get_object_or_404(scoped_queryset(model, user).select_for_update(), pk=pk)
@@ -199,6 +201,8 @@ def _update(user, model, pk, *, expected_version, changes, editable, action,
             changed.append("custom_values")
         if not changed:
             return obj
+        if before_save is not None:
+            before_save(obj, changed)
         after = (lambda saved: on_change(saved, changed)) if on_change else None
         return _write(user, obj, "updated", action, after=after,
                       changes=_history(old, obj, changed), extra=extra)
@@ -280,9 +284,16 @@ def create_control_test(user, *, control, round, result=Result.NOT_TESTED,
     return _create(user, test, "control_test")
 
 
+def _void_signoffs_on_edit(obj, changed):
+    """An edit to the result, notes or date voids both sign-offs (architecture 8.3)."""
+    if set(changed) & {"result", "notes", "performed_on"}:
+        SignOff.void_for(obj)
+
+
 def update_control_test(user, pk, *, expected_version, **changes):
     return _update(user, ControlTest, pk, expected_version=expected_version, changes=changes,
-                   editable=EDITABLE["control_test"], action="control_test")
+                   editable=EDITABLE["control_test"], action="control_test",
+                   before_save=_void_signoffs_on_edit)
 
 
 # Samples ---------------------------------------------------------------------

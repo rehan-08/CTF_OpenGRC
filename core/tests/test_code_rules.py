@@ -13,7 +13,7 @@ import re
 from django.test import SimpleTestCase
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-APPS = ["accounts", "audit", "controls", "core", "evidence", "notifications", "opengrc"]
+APPS = ["accounts", "audit", "controls", "core", "evidence", "notifications", "opengrc", "testing"]
 RAW_SQL = re.compile(r"\.raw\(|\.extra\(|\bcursor\(|\.execute\(")
 MANAGER = re.compile(r"\.(all_objects|objects)\b")
 VIEW_FILES = {"views.py", "downloads.py"}

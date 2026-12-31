@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Test {{ test.control.code }}{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; My work</a>
+<div class="d-flex justify-content-between align-items-center mt-2 mb-1">
+  <h1 class="h4 mb-0">{{ test.control.code }} &middot; {{ test.round }} &middot; {{ test.get_result_display }}</h1>
+  <div class="d-flex gap-2">
+    {% if can_write %}<a class="btn btn-sm btn-outline-primary" href="{% url 'audit:control_test_edit' test.pk %}">Edit result</a>{% endif %}
+    {% if can_write and test.result == "FAIL" %}<a class="btn btn-sm btn-outline-danger" href="{% url 'testing:issue_from_test' test.pk %}">Raise an issue</a>{% endif %}
+  </div>
+</div>
+<p class="text-muted small mb-3">Editing the result, notes or date voids both sign-offs. The change stays in the history.</p>
+
+<div class="row">
+  <div class="col-lg-6">
+    <div class="bg-white p-3 mb-3">
+      <h2 class="h6">Plan and samples</h2>
+      {% if plan %}
+        <p>Frequency: {{ plan.get_frequency_display }} &middot; Sample size: {{ plan.sample_size }}{% if plan.reason %} <span class="text-muted">({{ plan.reason }})</span>{% endif %}</p>
+        <p>Recorded: {{ recorded }} of {{ planned }} &middot; Passed: {{ passed }} &middot; Exceptions: {{ exceptions }} &middot; Remaining: {{ remaining }}</p>
+        {% if can_write %}
+        <form method="post" action="{% url 'testing:plan_resize' test.pk %}" class="row g-2 mb-3">
+          {% csrf_token %}
+          <input type="hidden" name="expected_version" value="{{ plan.version }}">
+          <div class="col-3"><input class="form-control form-control-sm" name="sample_size" type="number" min="1" placeholder="New size"></div>
+          <div class="col-7"><input class="form-control form-control-sm" name="reason" placeholder="Reason (required)"></div>
+          <div class="col-2"><button class="btn btn-sm btn-outline-primary">Change</button></div>
+        </form>
+        {% endif %}
+      {% else %}
+        <p class="text-muted">Not planned yet.</p>
+        {% if can_write %}<a class="btn btn-sm btn-primary" href="{% url 'testing:plan' test.pk %}">Plan this test</a>{% endif %}
+      {% endif %}
+      <table class="table table-sm mt-2">
+        <thead><tr><th>Sample</th><th>Evidence</th><th>Result</th></tr></thead>
+        <tbody>
+        {% for s in samples %}
+          <tr><td><a href="{% url 'audit:sample_detail' s.pk %}">{{ s.sample_ref }}</a></td><td>{{ s.evidence.original_filename }}</td><td>{{ s.get_result_display }}</td></tr>
+        {% empty %}
+          <tr><td colspan="3">No samples yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if can_write %}<a class="btn btn-sm btn-outline-primary" href="{% url 'audit:sample_create' %}">Add a sample</a>{% endif %}
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="bg-white p-3 mb-3">
+      <h2 class="h6">Sign-off</h2>
+      <p>Preparer: {% if preparer %}{{ preparer.user.email }} on {{ preparer.signed_at|date:"Y-m-d" }}{% else %}not signed{% endif %}</p>
+      {% if can_write and not preparer and test.result != "NOT_TESTED" %}
+      <form method="post" action="{% url 'testing:sign_preparer' test.pk %}">
+        {% csrf_token %}<input type="hidden" name="expected_version" value="{{ test.version }}">
+        <button class="btn btn-sm btn-primary">Sign as preparer</button>
+      </form>
+      {% endif %}
+      <p class="mt-2">Reviewer: {% if reviewer %}{{ reviewer.user.email }} on {{ reviewer.signed_at|date:"Y-m-d" }}{% else %}not signed{% endif %}</p>
+      {% if can_review and preparer and not reviewer %}
+      <form method="post" action="{% url 'testing:sign_reviewer' test.pk %}">
+        {% csrf_token %}<input type="hidden" name="expected_version" value="{{ test.version }}">
+        <button class="btn btn-sm btn-primary">Sign as reviewer</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="bg-white p-3 mb-3">
+      <h2 class="h6">Review notes ({{ open_notes }} open)</h2>
+      <ul class="list-unstyled">
+      {% for note in notes %}
+        <li class="mb-2">
+          <strong>{{ note.get_status_display }}</strong> &middot; {{ note.author.email }} &middot; {{ note.created_at|date:"Y-m-d" }}<br>
+          {{ note.text }}
+          {% if can_review and note.status == "OPEN" %}
+          <form method="post" action="{% url 'testing:note_close' note.pk %}" class="mt-1">
+            {% csrf_token %}<input type="hidden" name="expected_version" value="{{ note.version }}">
+            <button class="btn btn-sm btn-outline-success">Clear</button>
+          </form>
+          {% endif %}
+        </li>
+      {% empty %}
+        <li class="text-muted">No notes.</li>
+      {% endfor %}
+      </ul>
+      {% if can_write %}
+      <form method="post" action="{% url 'testing:note_add' test.pk %}">
+        {% csrf_token %}<input type="hidden" name="expected_version" value="{{ test.version }}">
+        <textarea name="text" class="form-control mb-2" rows="2"></textarea>
+        <button class="btn btn-sm btn-outline-primary">Add note</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
