@@ -22,10 +22,11 @@ from core.custom_fields import validate_definitions
 from core.models import ProjectType, User
 from core.scoping import restore_scoped, scoped_queryset
 from core.services.errors import Conflict, InvalidInput
-from notifications.services import assign_action
+from notifications.services import assign_action, notify_assigned
 
 R = User.Role
 WRITE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR})
+READ_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR, R.VIEWER})
 DELETE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER})
 ADMIN_ROLES = frozenset({R.ADMIN})
 
@@ -164,7 +165,7 @@ def _create(user, obj, action, *, roles=WRITE_ROLES, after=None, custom_values=N
 
 
 def _update(user, model, pk, *, expected_version, changes, editable, action,
-            roles=WRITE_ROLES, custom_values=None, check=None):
+            roles=WRITE_ROLES, custom_values=None, check=None, on_change=None):
     with transaction.atomic():
         # Lookup first (404). The row is locked, so a concurrent edit waits here
         # and then sees the new version.
@@ -190,7 +191,9 @@ def _update(user, model, pk, *, expected_version, changes, editable, action,
             changed.append("custom_values")
         if not changed:
             return obj
-        return _write(user, obj, "updated", action, changes=_history(old, obj, changed))
+        after = (lambda saved: on_change(saved, changed)) if on_change else None
+        return _write(user, obj, "updated", action, changes=_history(old, obj, changed),
+                      after=after)
 
 
 def _soft_delete(user, model, pk, *, expected_version, action, guard=None):
@@ -345,9 +348,15 @@ def _check_action(user, obj, changes):
             raise Conflict(f"An action cannot change from {obj.status} to {changes['status']}.")
 
 
+def _notify_new_owner(obj, changed):
+    if "owner" in changed and obj.owner is not None:
+        notify_assigned(obj)
+
+
 def update_action(user, pk, *, expected_version, **changes):
     return _update(user, Action, pk, expected_version=expected_version, changes=changes,
-                   editable=EDITABLE["action"], action="action", check=_check_action)
+                   editable=EDITABLE["action"], action="action", check=_check_action,
+                   on_change=_notify_new_owner)
 
 
 # Project types (admin only; the service validates, the form only helps) ------
@@ -387,3 +396,34 @@ def restore_record(user, *, model_key, pk):
     except IntegrityError as error:
         raise Conflict("A live record with the same code exists, so this one cannot be restored.") from error
     return obj
+
+
+# History (read only). Lives here so views never touch model managers.
+
+def history_for(user, model_key, pk):
+    """The record's audit events, oldest first, with the actor's email.
+
+    Lookup first (404 for another organization), then the role (403).
+    """
+    from core.models import AuditEvent
+    model = _model_for(model_key)
+    obj = get_object_or_404(scoped_queryset(model, user, include_deleted=True), pk=pk)
+    _require(user, READ_ROLES)
+    events = list(
+        scoped_queryset(AuditEvent, user)
+        .filter(target_type=model.__name__, target_id=str(obj.pk))
+        .order_by("occurred_at")
+    )
+    actor_ids = {e.actor_id for e in events if e.actor_id}
+    emails = dict(scoped_queryset(User, user).filter(pk__in=list(actor_ids))
+                  .values_list("pk", "email"))
+    rows = []
+    for event in events:
+        changes = (event.details or {}).get("changes", {})
+        rows.append({
+            "when": event.occurred_at,
+            "action": event.action,
+            "who": emails.get(event.actor_id, "system"),
+            "changes": [(field, c.get("old", ""), c.get("new", "")) for field, c in changes.items()],
+        })
+    return model.__name__, rows

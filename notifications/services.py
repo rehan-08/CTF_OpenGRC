@@ -35,3 +35,18 @@ def assign_action(*, organization, owner, title, due_date, issue):
         recipient, name, title, due_date.isoformat(), org_name,
     ))
     return action
+
+
+def notify_assigned(action):
+    """Queue the assignment email for an action whose owner has just changed.
+
+    Queued only after the database commits, like assign_action.
+    """
+    owner = action.owner
+    recipient = owner.email
+    name = owner.get_full_name() or owner.username
+    title = action.title
+    due = action.due_date.isoformat()
+    org_name = action.organization.name
+    transaction.on_commit(lambda: async_task(
+        "notifications.emails.send_assignment_email", recipient, name, title, due, org_name))

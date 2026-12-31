@@ -34,5 +34,6 @@ urlpatterns = [
     path("project-types/<uuid:pk>/edit/", views.project_type_edit, name="project_type_edit"),
     path("records/<str:model_key>/<uuid:pk>/delete/", views.record_delete, name="record_delete"),
     path("records/<str:model_key>/<uuid:pk>/restore/", views.record_restore, name="record_restore"),
+    path("records/<str:model_key>/<uuid:pk>/history/", views.record_history, name="record_history"),
     path("report.csv", views.audit_report, name="report"),
 ]

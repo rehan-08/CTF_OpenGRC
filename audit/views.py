@@ -5,7 +5,8 @@ import csv
 import io
 
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -485,3 +486,14 @@ def audit_report(request):
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, no-store"
     return response
+
+
+@login_required
+def record_history(request, model_key, pk):
+    try:
+        label, rows = services.history_for(request.user, model_key, pk)
+    except (Http404, PermissionDenied):
+        raise
+    return render(request, "audit/history.html", {
+        "label": label, "rows": rows, "back": reverse(LIST_URLS[model_key]),
+    })

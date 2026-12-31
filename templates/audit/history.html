@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}History{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; Back</a>
+<h1 class="h4 mt-2 mb-3">History: {{ label }}</h1>
+<table class="table table-sm bg-white">
+  <thead><tr><th>When</th><th>Action</th><th>By</th><th>Changes</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.when|date:"Y-m-d H:i" }}</td>
+      <td>{{ row.action }}</td>
+      <td>{{ row.who }}</td>
+      <td>
+        {% for field, old, new in row.changes %}
+          <div><strong>{{ field }}</strong>: {{ old|default:"-" }} &rarr; {{ new|default:"-" }}</div>
+        {% empty %}-{% endfor %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No history yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
