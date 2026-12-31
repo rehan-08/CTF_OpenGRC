@@ -19,7 +19,7 @@ from core.audit import record
 from core.custom_fields import definitions_for
 from core.models import ProjectType, User
 from core.permissions import CAN_MANAGE_USERS, CAN_VIEW_ALL_CONTROLS, require_role, role_required
-from core.scoping import get_scoped_or_404, scoped_queryset
+from core.scoping import get_scoped_or_404, scoped_queryset, visible_projects
 from core.services.errors import Conflict, InvalidInput
 
 READ_ROLES = CAN_VIEW_ALL_CONTROLS
@@ -119,7 +119,7 @@ def _cell(value):
 
 @role_required(*READ_ROLES)
 def objective_list(request):
-    objectives = scoped_queryset(Objective, request.user).select_related("project")
+    objectives = scoped_queryset(Objective, request.user).filter(project__in=visible_projects(request.user)).select_related("project")
     return _list(request, title="Objectives", headers=["Code", "Title", "Project"],
                  objects=objectives, cells=lambda o: [o.code, o.title, o.project.name],
                  detail_name="audit:objective_detail", create_name="audit:objective_create")
@@ -159,7 +159,7 @@ def objective_edit(request, pk):
 
 @role_required(*READ_ROLES)
 def risk_list(request):
-    risks = scoped_queryset(Risk, request.user).select_related("owner")
+    risks = scoped_queryset(Risk, request.user).filter(project__in=visible_projects(request.user)).select_related("owner")
     return _list(request, title="Risks",
                  headers=["Code", "Title", "Likelihood", "Impact", "Owner"], objects=risks,
                  cells=lambda r: [r.code, r.title, r.likelihood, r.impact,
@@ -296,7 +296,7 @@ def sample_edit(request, pk):
 
 @role_required(*READ_ROLES)
 def issue_list(request):
-    issues = scoped_queryset(Issue, request.user).select_related("owner")
+    issues = scoped_queryset(Issue, request.user).filter(project__in=visible_projects(request.user)).select_related("owner")
     return _list(request, title="Issues",
                  headers=["Title", "Severity", "Status", "Owner", "Due"], objects=issues,
                  cells=lambda i: [i.title, i.severity, i.get_status_display(),
@@ -479,9 +479,9 @@ def record_restore(request, model_key, pk):
 def audit_report(request):
     org = request.user.organization
     rows = [["type", "code", "title", "rating_or_result", "owner_or_status"]]
-    for obj in scoped_queryset(Objective, request.user).select_related("project__project_type"):
+    for obj in scoped_queryset(Objective, request.user).filter(project__in=visible_projects(request.user)).select_related("project__project_type"):
         rows.append([obj.project.project_type.label("objective"), obj.code, obj.title, "", ""])
-    for risk in scoped_queryset(Risk, request.user).select_related("owner", "project__project_type"):
+    for risk in scoped_queryset(Risk, request.user).filter(project__in=visible_projects(request.user)).select_related("owner", "project__project_type"):
         rows.append([risk.project.project_type.label("risk"), risk.code, risk.title,
                      f"{risk.likelihood} / {risk.impact}",
                      risk.owner.email if risk.owner else ""])
@@ -489,7 +489,7 @@ def audit_report(request):
             "control__project__project_type", "tester"):
         rows.append([test.control.project.project_type.label("control_test"),
                      test.control.code, test.round, test.get_result_display(), test.tester.email])
-    for issue in scoped_queryset(Issue, request.user).select_related("owner", "project__project_type"):
+    for issue in scoped_queryset(Issue, request.user).filter(project__in=visible_projects(request.user)).select_related("owner", "project__project_type"):
         rows.append([issue.project.project_type.label("issue"), "", issue.title,
                      issue.severity, issue.get_status_display()])
     for action in scoped_queryset(Action, request.user).select_related(

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from audit.models import Action, ControlTest, Objective, Risk, Sample
 from core.custom_fields import validate_definitions
-from core.models import AuditEvent, Evidence, User
+from core.models import AuditEvent, Evidence, ProjectMember, User
 from core.tests.helpers import (FAST_HASHERS, make_control, make_issue, make_org,
                                 make_project, make_user)
 
@@ -54,6 +54,8 @@ class AuditExtensionTests(TestCase):
         self.owner = make_user(self.kestrel, "lucy@kestrel.example", User.Role.BUSINESS_USER)
         self.blue_admin = make_user(self.blue, "admin@blue.example", User.Role.ADMIN)
         self.project = make_project(self.kestrel)
+        ProjectMember.objects.create(organization=self.kestrel, project=self.project,
+                                     user=self.auditor, role="AUDITOR")
         self.project_type = self.project.project_type
         self.project_type.custom_fields = [CHOICE, NUMBER]
         self.project_type.save()

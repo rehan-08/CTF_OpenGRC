@@ -45,3 +45,34 @@ def restore_scoped(instance, user):
     instance.restore()
     record("record.restored", actor=user, organization=user.organization, target=instance)
     return instance
+
+
+def visible_projects(user):
+    """Projects this user may see (architecture 6.2): admins see all of their
+    organization's projects; everyone else sees only projects they belong to."""
+    from core.models import Project, ProjectMember
+    from core.permission_table import SEE_ALL_PROJECTS
+
+    base = scoped_queryset(Project, user)
+    if not _is_signed_in(user):
+        return base.none()
+    if user.role in SEE_ALL_PROJECTS:
+        return base
+    member_of = scoped_queryset(ProjectMember, user).filter(user=user).values("project_id")
+    return base.filter(pk__in=member_of)
+
+
+def project_role(user, project):
+    """This user's project role, or None if they are not a member."""
+    from core.models import ProjectMember
+    membership = scoped_queryset(ProjectMember, user).filter(user=user, project=project).first()
+    return membership.role if membership else None
+
+
+def can_act_on_project(user, project, action):
+    """True if the user may do this action on this project (permission table + membership)."""
+    from core.permission_table import SEE_ALL_PROJECTS, project_role_allows
+    if user.role in SEE_ALL_PROJECTS and action in {"view_project", "edit_project", "manage_members"}:
+        return True
+    role = project_role(user, project)
+    return role is not None and project_role_allows(role, action)

@@ -4,7 +4,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from audit.models import ControlTest, Issue, Risk
-from core.models import AuditEvent, User
+from core.models import AuditEvent, ProjectMember, User
 from core.tests.helpers import FAST_HASHERS, make_control, make_issue, make_org, make_project, make_user
 
 LISTS = ["audit:risk_list", "audit:control_test_list", "audit:issue_list"]
@@ -136,13 +136,16 @@ class AuditReportTests(TestCase):
         self.org = make_org("kestrel")
         self.auditor = make_user(self.org, "priya@kestrel.example", User.Role.AUDITOR)
         self.owner = make_user(self.org, "lucy@kestrel.example", User.Role.BUSINESS_USER)
+        self.project = make_project(self.org)
+        ProjectMember.objects.create(organization=self.org, project=self.project,
+                                     user=self.auditor, role="AUDITOR")
 
     def test_report_requires_sign_in(self):
         self.assertEqual(self.client.get(reverse("audit:report")).status_code, 302)
 
     def test_report_is_a_csv_attachment_and_is_audited(self):
         self.client.force_login(self.auditor)
-        make_issue(self.org, title="Callback missing")
+        make_issue(self.org, project=self.project, title="Callback missing")
         r = self.client.get(reverse("audit:report"))
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r["Content-Type"], "text/csv; charset=utf-8")
@@ -153,7 +156,7 @@ class AuditReportTests(TestCase):
 
     def test_formula_cells_are_neutralised(self):
         self.client.force_login(self.auditor)
-        make_issue(self.org, title='=HYPERLINK("http://evil.example","x")')
+        make_issue(self.org, project=self.project, title='=HYPERLINK("http://evil.example","x")')
         body = self.client.get(reverse("audit:report")).content.decode()
         self.assertIn("'=HYPERLINK", body)
         self.assertNotIn(',=HYPERLINK', body)

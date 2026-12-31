@@ -300,3 +300,33 @@ class AuditEvent(models.Model):
 
     def delete(self, *args, **kwargs):
         raise PermissionError("Audit events are append-only.")
+
+
+class ProjectMember(OrgScopedModel):
+    """A user's role on one project (architecture section 8.1). One role per project."""
+
+    class Role(models.TextChoices):
+        MANAGER = "MANAGER", "Manager"
+        AUDITOR = "AUDITOR", "Auditor"
+        VIEWER = "VIEWER", "Viewer"
+
+    project = models.ForeignKey("Project", on_delete=models.PROTECT, related_name="members")
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="project_memberships")
+    role = models.CharField(max_length=20, choices=Role.choices)
+
+    class Meta:
+        ordering = ["project__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "user"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uniq_live_member_per_project",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.project.organization_id != self.organization_id:
+            raise ValueError("The project belongs to another organization.")
+        if self.user.organization_id != self.organization_id:
+            raise ValueError("The user belongs to another organization.")
+        super().save(*args, **kwargs)
