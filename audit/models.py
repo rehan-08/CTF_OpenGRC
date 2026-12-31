@@ -10,6 +10,7 @@ the project type does not allow. Uniqueness is also enforced by the database.
 """
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 from django.db.models import Q
 from pgvector.django import VectorField
 
@@ -153,9 +154,11 @@ class Sample(CustomFieldsMixin, OrgScopedModel):
 
 
 class Issue(CustomFieldsMixin, OrgScopedModel):
+    """A finding. Draft until published. Closed only when all its actions are closed (architecture 8.3)."""
+
     class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
         OPEN = "OPEN", "Open"
-        REMEDIATED = "REMEDIATED", "Remediated"
         CLOSED = "CLOSED", "Closed"
 
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="issues")
@@ -167,12 +170,27 @@ class Issue(CustomFieldsMixin, OrgScopedModel):
     )
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
+    # The five text fields every published issue needs (architecture section 9).
+    condition = models.TextField(blank=True)
+    criteria = models.TextField(blank=True)
+    cause = models.TextField(blank=True)
+    effect = models.TextField(blank=True)
+    recommendation = models.TextField(blank=True)
+    date_found = models.DateField(null=True, blank=True)
     severity = models.CharField(max_length=50)  # must be on the project type's rating scale
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
     owner = models.ForeignKey(
         User, on_delete=models.PROTECT, null=True, blank=True, related_name="owned_issues"
     )
     due_date = models.DateField(null=True, blank=True)
+    published_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="published_issues"
+    )
+    published_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="closed_issues"
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
     # Embedding of the issue text, for finding similar past issues (pgvector).
     embedding = VectorField(dimensions=768, null=True, blank=True)
 
@@ -199,20 +217,33 @@ class Issue(CustomFieldsMixin, OrgScopedModel):
 
 
 class Action(CustomFieldsMixin, OrgScopedModel):
-    """An action belongs to an Issue (mentor review). Drives the reminder emails (KAN-61)."""
+    """A task under an issue. Open, then Submitted by the owner, then Closed.
+    A rejected submission goes back to Open with the auditor's reason."""
 
     class Status(models.TextChoices):
         OPEN = "OPEN", "Open"
-        DONE = "DONE", "Done"
+        SUBMITTED = "SUBMITTED", "Submitted"
+        CLOSED = "CLOSED", "Closed"
 
     issue = models.ForeignKey(Issue, on_delete=models.PROTECT, related_name="actions")
     owner = models.ForeignKey(User, on_delete=models.PROTECT, related_name="owned_actions")
     title = models.CharField(max_length=200)
     due_date = models.DateField()
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    submission_note = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    auditor_comment = models.TextField(blank=True)
+    closed_by = models.ForeignKey(
+        User, on_delete=models.PROTECT, null=True, blank=True, related_name="closed_actions"
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["due_date"]
+
+    @property
+    def is_overdue(self):
+        return self.status != self.Status.CLOSED and self.due_date < timezone.localdate()
 
     def save(self, *args, **kwargs):
         _same_org(self, "issue", self.issue)

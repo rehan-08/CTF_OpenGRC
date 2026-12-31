@@ -79,15 +79,10 @@ class SampleAndActionUpdateTests(GapBase):
             services.update_sample(self.blue_admin, self.sample.pk,
                                    expected_version=str(self.sample.version), result=Result.PASS)
 
-    def test_action_moves_open_to_done_and_back(self):
-        services.update_action(self.pm, self.action.pk,
-                               expected_version=str(self.action.version), status=Action.Status.DONE)
-        self.action.refresh_from_db()
-        self.assertEqual(self.action.status, Action.Status.DONE)
-        services.update_action(self.pm, self.action.pk,
-                               expected_version=str(self.action.version), status=Action.Status.OPEN)
-        self.action.refresh_from_db()
-        self.assertEqual(self.action.status, Action.Status.OPEN)
+    def test_status_cannot_be_set_directly(self):
+        with self.assertRaises(InvalidInput):
+            services.update_action(self.pm, self.action.pk,
+                                   expected_version=str(self.action.version), status="DONE")
 
     def test_unknown_action_status_is_refused(self):
         with self.assertRaises(InvalidInput):

@@ -13,8 +13,9 @@ from django.test import SimpleTestCase
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SERVICE_FILES = ["audit/services.py", "controls/services.py", "evidence/services.py",
                  "accounts/user_services.py"]
-WRITE_PREFIXES = ("create_", "update_", "delete_", "restore_", "store_")
-RECORDING_CALLS = {"record", "_write", "_create", "_update", "_soft_delete",
+WRITE_PREFIXES = ("create_", "update_", "delete_", "restore_", "store_",
+                  "publish_", "close_", "submit_", "reject_")
+RECORDING_CALLS = {"record", "_write", "_create", "_update", "_soft_delete", "_transition",
                    "restore_scoped", "restore_record"}
 
 

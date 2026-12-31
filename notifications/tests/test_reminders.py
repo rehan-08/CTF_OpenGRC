@@ -52,7 +52,7 @@ class ReminderTests(TestCase):
         task.assert_not_called()
 
     def test_done_actions_are_not_emailed(self):
-        self.action(1, status=Action.Status.DONE)
+        self.action(1, status=Action.Status.CLOSED)
         self.assertFalse(send_owner_reminder(self.owner.pk, TODAY.isoformat()))
         self.assertEqual(len(mail.outbox), 0)
 

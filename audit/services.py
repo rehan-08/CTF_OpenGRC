@@ -1,14 +1,15 @@
 """Audit use cases (KAN-59, services layer).
 
-Every public write function here:
+Every public write function:
   1. finds the record through core.scoping (another organization's record is 404),
-  2. checks the role (403), in that order,
-  3. checks the version on update and delete (409 when stale),
-  4. validates the data (full_clean, plus the checks below),
+  2. checks the role (403),
+  3. checks the version (409),
+  4. checks the data (400) and the state (409),
   5. saves and writes the audit event in one transaction (architecture D12).
 
-core/tests/test_service_rules.py checks steps 4 and 5 statically, so a new write
-function cannot skip its audit event.
+Issue and action status changes all go through _transition, so they follow the
+same steps. core/tests/test_service_rules.py checks that every write records an
+audit event.
 """
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
@@ -19,43 +20,43 @@ from django.utils import timezone
 from audit.models import Action, ControlTest, Issue, Objective, Result, Risk, Sample
 from core.audit import record
 from core.custom_fields import validate_definitions
-from core.models import Control, Evidence, ProjectType, User
+from core.models import AuditEvent, Control, Evidence, ProjectType, User
 from core.scoping import restore_scoped, scoped_queryset
 from core.services.errors import Conflict, InvalidInput
-from notifications.services import assign_action, notify_assigned
+from notifications.services import assign_action, notify_assigned, notify_issue_published
 
 R = User.Role
-WRITE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR})
 READ_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR, R.VIEWER})
+WRITE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR})
 DELETE_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER})
 ADMIN_ROLES = frozenset({R.ADMIN})
+PUBLISH_ROLES = frozenset({R.ADMIN, R.PROJECT_MANAGER})
+SUBMIT_ROLES = frozenset({R.BUSINESS_USER})
 
-# Fields each edit form may change. The service enforces this too.
+ISSUE_TEXT = ("condition", "criteria", "cause", "effect", "recommendation")
+PUBLISH_REQUIRED = (
+    ("condition", "condition"), ("criteria", "criteria"), ("cause", "cause"),
+    ("effect", "effect"), ("recommendation", "recommendation"),
+    ("severity", "severity"), ("owner", "owner"),
+)
+
 EDITABLE = {
     "objective": ("code", "title", "description"),
     "risk": ("title", "description", "likelihood", "impact", "owner"),
     "control_test": ("result", "notes", "performed_on"),
     "sample": ("sample_ref", "result", "notes"),
-    "issue": ("title", "description", "severity", "status", "owner", "due_date"),
-    "action": ("title", "due_date", "owner", "status"),
+    "issue": ("title", "description", *ISSUE_TEXT, "date_found", "severity", "owner", "due_date"),
+    "action": ("title", "due_date", "owner"),
     "project_type": ("name", "code", "control_label", "rating_scale",
                      "testing_rounds", "labels", "custom_fields"),
 }
 
 MODELS = {
-    "objective": Objective,
-    "risk": Risk,
-    "control_test": ControlTest,
-    "sample": Sample,
-    "issue": Issue,
-    "action": Action,
+    "objective": Objective, "risk": Risk, "control_test": ControlTest,
+    "sample": Sample, "issue": Issue, "action": Action,
 }
-
-# Action status moves that are allowed. Anything else is a conflict.
-ACTION_TRANSITIONS = {
-    Action.Status.OPEN: frozenset({Action.Status.DONE}),
-    Action.Status.DONE: frozenset({Action.Status.OPEN}),
-}
+HISTORY_MODELS = {**MODELS, "control": Control, "evidence": Evidence}
+DELETED_KEYS = ("objective", "risk", "control_test", "sample", "issue", "action")
 
 
 # Helpers ---------------------------------------------------------------------
@@ -74,6 +75,13 @@ def _in_my_organization(user, obj):
 def _model_for(model_key):
     try:
         return MODELS[model_key]
+    except KeyError:
+        raise Http404("Not found") from None
+
+
+def _history_model(model_key):
+    try:
+        return HISTORY_MODELS[model_key]
     except KeyError:
         raise Http404("Not found") from None
 
@@ -103,7 +111,7 @@ def _message(error):
 
 
 def _short(value):
-    """Text for the history. A related record is stored as its id, never its text (no emails)."""
+    """History text. A related record is stored as its id, never its text (no emails)."""
     if value is None:
         return ""
     if hasattr(value, "_meta"):
@@ -126,7 +134,7 @@ def _validate_project_type_fields(fields):
     if "labels" in fields:
         labels = fields["labels"] or {}
         if not isinstance(labels, dict):
-            raise InvalidInput("Labels must be an object, for example {\"risk\": \"Hazard\"}.")
+            raise InvalidInput('Labels must be an object, for example {"risk": "Hazard"}.')
         unknown = sorted(set(labels) - set(ProjectType.DEFAULT_LABELS))
         if unknown:
             raise InvalidInput(f"Unknown record type: {', '.join(unknown)}.")
@@ -135,18 +143,19 @@ def _validate_project_type_fields(fields):
                 raise InvalidInput(f"The label for {key} must be 1 to 60 characters.")
 
 
-def _write(user, obj, verb, action, *, after=None, changes=None):
+def _write(user, obj, verb, action, *, after=None, changes=None, extra=None):
     """Validate, save and record in one transaction. The model's rules run here."""
     try:
         with transaction.atomic():
-            # Constraints are checked by the database, so the message is always the same.
             obj.full_clean(validate_constraints=False)
             obj.save()
             if after is not None:
                 after(obj)
-            extra = {"changes": changes} if changes else {}
+            details = dict(extra or {})
+            if changes:
+                details["changes"] = changes
             record(f"audit.{action}.{verb}", actor=user, organization=user.organization,
-                   target=obj, **extra)
+                   target=obj, **details)
     except ValidationError as error:
         raise InvalidInput(_message(error)) from error
     except IntegrityError as error:
@@ -165,13 +174,12 @@ def _create(user, obj, action, *, roles=WRITE_ROLES, after=None, custom_values=N
 
 
 def _update(user, model, pk, *, expected_version, changes, editable, action,
-            roles=WRITE_ROLES, custom_values=None, check=None, on_change=None):
+            roles=WRITE_ROLES, custom_values=None, check=None, on_change=None, extra=None):
     with transaction.atomic():
-        # Lookup first (404). The row is locked, so a concurrent edit waits here
-        # and then sees the new version.
+        # Lookup first (404). The row is locked, so a concurrent edit waits here.
         obj = get_object_or_404(scoped_queryset(model, user).select_for_update(), pk=pk)
-        _require(user, roles)                        # then the role (403)
-        _check_version(obj, expected_version)        # then the version (409)
+        _require(user, roles)                       # then the role (403)
+        _check_version(obj, expected_version)       # then the version (409)
         unknown = set(changes) - set(editable)
         if unknown:
             raise InvalidInput(f"These fields cannot be changed: {', '.join(sorted(unknown))}.")
@@ -192,8 +200,8 @@ def _update(user, model, pk, *, expected_version, changes, editable, action,
         if not changed:
             return obj
         after = (lambda saved: on_change(saved, changed)) if on_change else None
-        return _write(user, obj, "updated", action, changes=_history(old, obj, changed),
-                      after=after)
+        return _write(user, obj, "updated", action, after=after,
+                      changes=_history(old, obj, changed), extra=extra)
 
 
 def _soft_delete(user, model, pk, *, expected_version, action, guard=None):
@@ -209,28 +217,18 @@ def _soft_delete(user, model, pk, *, expected_version, action, guard=None):
     return obj
 
 
-# Delete guards: a record with live children cannot be deleted (architecture §9).
-
-def _guard_objective(user, obj):
-    if scoped_queryset(Risk, user).filter(objective=obj).exists():
-        raise Conflict("This objective still has risks. Move or delete them first.")
-
-
-def _guard_control_test(user, obj):
-    if scoped_queryset(Sample, user).filter(control_test=obj).exists():
-        raise Conflict("This control test still has samples. Delete the samples first.")
-
-
-def _guard_issue(user, obj):
-    if scoped_queryset(Action, user).filter(issue=obj).exists():
-        raise Conflict("This issue still has actions. Delete the actions first.")
-
-
-GUARDS = {
-    "objective": _guard_objective,
-    "control_test": _guard_control_test,
-    "issue": _guard_issue,
-}
+def _transition(user, model, pk, *, expected_version, roles, verb, action, check, apply,
+                scope=None, after=None):
+    """One status change, in the same order as every other write: lookup, role,
+    version, data and state checks, then save and audit event in one transaction."""
+    with transaction.atomic():
+        base = scope(user) if scope is not None else scoped_queryset(model, user)
+        obj = get_object_or_404(base.select_for_update(), pk=pk)
+        _require(user, roles)
+        _check_version(obj, expected_version)
+        check(user, obj)
+        changes = apply(user, obj)
+        return _write(user, obj, verb, action, changes=changes, after=after)
 
 
 # Objectives ------------------------------------------------------------------
@@ -305,13 +303,17 @@ def update_sample(user, pk, *, expected_version, **changes):
 
 # Issues ----------------------------------------------------------------------
 
-def create_issue(user, *, project, title, severity, control=None, description="",
-                 status=Issue.Status.OPEN, owner=None, due_date=None, custom_values=None):
+def create_issue(user, *, project, title, severity, control=None, description="", owner=None,
+                 due_date=None, custom_values=None, condition="", criteria="", cause="",
+                 effect="", recommendation="", date_found=None):
+    """A new issue is always a draft. Publishing it is a separate step."""
     _require(user, WRITE_ROLES)
     _in_my_organization(user, project)
     _check_owner(user, owner)
     issue = Issue(project=project, control=control, title=title, description=description,
-                  severity=severity, status=status, owner=owner, due_date=due_date)
+                  severity=severity, owner=owner, due_date=due_date, condition=condition,
+                  criteria=criteria, cause=cause, effect=effect,
+                  recommendation=recommendation, date_found=date_found)
     return _create(user, issue, "issue", custom_values=custom_values)
 
 
@@ -321,7 +323,48 @@ def update_issue(user, pk, *, expected_version, custom_values=None, **changes):
                    check=lambda u, _obj, c: _check_owner(u, c.get("owner")) if "owner" in c else None)
 
 
-# Actions (under an issue; the owner is emailed after the commit, through the worker)
+def publish_issue(user, pk, *, expected_version):
+    def check(u, obj):
+        if obj.status != Issue.Status.DRAFT:
+            raise Conflict("Only a draft issue can be published.")
+        missing = [label for field, label in PUBLISH_REQUIRED if not getattr(obj, field)]
+        if missing:
+            raise InvalidInput("Cannot publish yet. Missing: " + ", ".join(missing) + ".")
+        _check_owner(u, obj.owner)
+
+    def apply(u, obj):
+        old = obj.status
+        obj.status = Issue.Status.OPEN
+        obj.published_by = u
+        obj.published_at = timezone.now()
+        return {"status": {"old": old, "new": obj.status}}
+
+    return _transition(user, Issue, pk, expected_version=expected_version, roles=PUBLISH_ROLES,
+                       verb="published", action="issue", check=check, apply=apply,
+                       after=lambda saved: notify_issue_published(saved))
+
+
+def close_issue(user, pk, *, expected_version):
+    def check(u, obj):
+        if obj.status != Issue.Status.OPEN:
+            raise Conflict("Only a published issue can be closed.")
+        still_open = (scoped_queryset(Action, u).filter(issue=obj)
+                      .exclude(status=Action.Status.CLOSED).count())
+        if still_open:
+            raise Conflict(f"{still_open} action(s) on this issue are not closed yet.")
+
+    def apply(u, obj):
+        old = obj.status
+        obj.status = Issue.Status.CLOSED
+        obj.closed_by = u
+        obj.closed_at = timezone.now()
+        return {"status": {"old": old, "new": obj.status}}
+
+    return _transition(user, Issue, pk, expected_version=expected_version, roles=WRITE_ROLES,
+                       verb="closed", action="issue", check=check, apply=apply)
+
+
+# Actions (under an issue; the owner is emailed after the commit) -------------
 
 def create_action(user, *, issue, owner, title, due_date):
     _require(user, WRITE_ROLES)
@@ -338,25 +381,95 @@ def create_action(user, *, issue, owner, title, due_date):
     return action
 
 
-def _check_action(user, obj, changes):
-    if "owner" in changes:
-        _check_owner(user, changes["owner"])
-    if "status" in changes and changes["status"] != obj.status:
-        if changes["status"] not in Action.Status.values:
-            raise InvalidInput("Unknown action status.")
-        if changes["status"] not in ACTION_TRANSITIONS.get(obj.status, frozenset()):
-            raise Conflict(f"An action cannot change from {obj.status} to {changes['status']}.")
-
-
 def _notify_new_owner(obj, changed):
     if "owner" in changed and obj.owner is not None:
         notify_assigned(obj)
 
 
-def update_action(user, pk, *, expected_version, **changes):
+def update_action(user, pk, *, expected_version, reason="", **changes):
+    def check(u, obj, c):
+        if "owner" in c:
+            _check_owner(u, c["owner"])
+        if ("due_date" in c and c["due_date"] != obj.due_date
+                and obj.issue.status != Issue.Status.DRAFT and not (reason or "").strip()):
+            raise InvalidInput("Changing the due date of an action on a published issue needs a reason.")
+
+    extra = {"reason": reason.strip()} if (reason or "").strip() else None
     return _update(user, Action, pk, expected_version=expected_version, changes=changes,
-                   editable=EDITABLE["action"], action="action", check=_check_action,
-                   on_change=_notify_new_owner)
+                   editable=EDITABLE["action"], action="action", check=check,
+                   on_change=_notify_new_owner, extra=extra)
+
+
+def _action_scope(user):
+    """A business user only reaches their own actions. Anyone else's is 404."""
+    queryset = scoped_queryset(Action, user)
+    if user.role == R.BUSINESS_USER:
+        return queryset.filter(owner=user)
+    return queryset
+
+
+def submit_action(user, pk, *, expected_version, note):
+    def check(_u, obj):
+        if not (note or "").strip():
+            raise InvalidInput("A submission note is required.")
+        if obj.status != Action.Status.OPEN:
+            raise Conflict("Only an open action can be submitted.")
+        if obj.issue.status != Issue.Status.OPEN:
+            raise Conflict("The issue must be published before its actions are submitted.")
+
+    def apply(_u, obj):
+        old = obj.status
+        obj.status = Action.Status.SUBMITTED
+        obj.submission_note = note.strip()
+        obj.submitted_at = timezone.now()
+        return {"status": {"old": old, "new": obj.status}}
+
+    return _transition(user, Action, pk, expected_version=expected_version, roles=SUBMIT_ROLES,
+                       verb="submitted", action="action", check=check, apply=apply,
+                       scope=_action_scope)
+
+
+def close_action(user, pk, *, expected_version):
+    def check(_u, obj):
+        if obj.status != Action.Status.SUBMITTED:
+            raise Conflict("Only a submitted action can be closed.")
+
+    def apply(u, obj):
+        old = obj.status
+        obj.status = Action.Status.CLOSED
+        obj.closed_by = u
+        obj.closed_at = timezone.now()
+        return {"status": {"old": old, "new": obj.status}}
+
+    return _transition(user, Action, pk, expected_version=expected_version, roles=WRITE_ROLES,
+                       verb="closed", action="action", check=check, apply=apply)
+
+
+def reject_action(user, pk, *, expected_version, comment):
+    def check(_u, obj):
+        if not (comment or "").strip():
+            raise InvalidInput("A reason is needed to reject an action.")
+        if obj.status != Action.Status.SUBMITTED:
+            raise Conflict("Only a submitted action can be rejected.")
+
+    def apply(_u, obj):
+        old = obj.status
+        obj.status = Action.Status.OPEN
+        obj.auditor_comment = comment.strip()
+        obj.submitted_at = None
+        return {"status": {"old": old, "new": obj.status}}
+
+    return _transition(user, Action, pk, expected_version=expected_version, roles=WRITE_ROLES,
+                       verb="rejected", action="action", check=check, apply=apply)
+
+
+def my_actions(user):
+    """Actions assigned to this user on published or closed issues. Drafts never show."""
+    return (scoped_queryset(Action, user)
+            .filter(owner=user)
+            .exclude(issue__status=Issue.Status.DRAFT)
+            .select_related("issue")
+            .order_by("due_date"))
 
 
 # Project types (admin only; the service validates, the form only helps) ------
@@ -376,7 +489,29 @@ def update_project_type(user, pk, *, expected_version, **changes):
                    check=lambda _u, _obj, c: _validate_project_type_fields(c))
 
 
-# Delete and restore ----------------------------------------------------------
+# Delete, restore, deleted list ------------------------------------------------
+
+def _guard_objective(user, obj):
+    if scoped_queryset(Risk, user).filter(objective=obj).exists():
+        raise Conflict("This objective still has risks. Move or delete them first.")
+
+
+def _guard_control_test(user, obj):
+    if scoped_queryset(Sample, user).filter(control_test=obj).exists():
+        raise Conflict("This control test still has samples. Delete the samples first.")
+
+
+def _guard_issue(user, obj):
+    if scoped_queryset(Action, user).filter(issue=obj).exists():
+        raise Conflict("This issue still has actions. Delete the actions first.")
+
+
+GUARDS = {
+    "objective": _guard_objective,
+    "control_test": _guard_control_test,
+    "issue": _guard_issue,
+}
+
 
 def delete_record(user, *, model_key, pk, expected_version):
     model = _model_for(model_key)
@@ -392,20 +527,44 @@ def restore_record(user, *, model_key, pk):
                 scoped_queryset(model, user, include_deleted=True).select_for_update(), pk=pk)
             if obj.deleted_at is None:
                 raise InvalidInput("This record is not deleted.")
-            restore_scoped(obj, user)   # admins only, own organization only (core/scoping.py)
+            restore_scoped(obj, user)   # admins only, own organization only
     except IntegrityError as error:
         raise Conflict("A live record with the same code exists, so this one cannot be restored.") from error
     return obj
 
 
-# History (read only). Lives here so views never touch model managers.
+def candidate_for_delete(user, *, model_key, pk):
+    """The record a delete form would remove. Lookup first (404), then the role (403)."""
+    model = _model_for(model_key)
+    obj = get_object_or_404(scoped_queryset(model, user), pk=pk)
+    _require(user, DELETE_ROLES)
+    return obj
+
+
+def list_deleted(user):
+    """Soft-deleted records of the organization, newest first. Admins only."""
+    _require(user, ADMIN_ROLES)
+    rows = []
+    for key in DELETED_KEYS:
+        model = MODELS[key]
+        for obj in scoped_queryset(model, user, include_deleted=True).filter(deleted_at__isnull=False):
+            rows.append({"key": key, "label": model.__name__, "pk": obj.pk,
+                         "name": record_name(obj), "deleted_at": obj.deleted_at})
+    return sorted(rows, key=lambda row: row["deleted_at"], reverse=True)
+
+
+def record_name(obj):
+    for field in ("code", "title", "sample_ref", "round"):
+        value = getattr(obj, field, "")
+        if value:
+            return str(value)
+    return str(obj.pk)
+
+
+# History (read only) ----------------------------------------------------------
 
 def history_for(user, model_key, pk):
-    """The record's audit events, oldest first, with the actor's email.
-
-    Lookup first (404 for another organization), then the role (403).
-    """
-    from core.models import AuditEvent
+    """The record's audit events, oldest first, with the actor's email. Lookup first, then role."""
     model = _history_model(model_key)
     obj = get_object_or_404(scoped_queryset(model, user, include_deleted=True), pk=pk)
     _require(user, READ_ROLES)
@@ -427,47 +586,3 @@ def history_for(user, model_key, pk):
             "changes": [(field, c.get("old", ""), c.get("new", "")) for field, c in changes.items()],
         })
     return model.__name__, rows
-
-
-# Deleted records, delete confirmation, and history for more record types (read paths).
-# "candidate_for_delete" is not named delete_*, so the service-rule test does not
-# require it to write an audit event; it only reads.
-
-HISTORY_MODELS = {**MODELS, "control": Control, "evidence": Evidence}
-DELETED_KEYS = ("objective", "risk", "control_test", "sample", "issue", "action")
-
-
-def _history_model(model_key):
-    try:
-        return HISTORY_MODELS[model_key]
-    except KeyError:
-        raise Http404("Not found") from None
-
-
-def record_name(obj):
-    """A short name for a record, shown on pages."""
-    for field in ("code", "title", "sample_ref", "round"):
-        value = getattr(obj, field, "")
-        if value:
-            return str(value)
-    return str(obj.pk)
-
-
-def candidate_for_delete(user, *, model_key, pk):
-    """The record a delete form would remove. Lookup first (404), then the role (403)."""
-    model = _model_for(model_key)
-    obj = get_object_or_404(scoped_queryset(model, user), pk=pk)
-    _require(user, DELETE_ROLES)
-    return obj
-
-
-def list_deleted(user):
-    """Soft-deleted records of the organization, newest first. Admins only."""
-    _require(user, ADMIN_ROLES)
-    rows = []
-    for key in DELETED_KEYS:
-        model = MODELS[key]
-        for obj in scoped_queryset(model, user, include_deleted=True).filter(deleted_at__isnull=False):
-            rows.append({"key": key, "label": model.__name__, "pk": obj.pk,
-                         "name": record_name(obj), "deleted_at": obj.deleted_at})
-    return sorted(rows, key=lambda row: row["deleted_at"], reverse=True)

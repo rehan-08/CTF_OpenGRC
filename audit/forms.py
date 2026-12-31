@@ -96,8 +96,9 @@ class IssueForm(CustomFieldMixin, OrgScopedForm):
 
     class Meta:
         model = Issue
-        fields = ["project", "control", "title", "description", "severity",
-                  "status", "owner", "due_date"]
+        fields = ["project", "control", "title", "description", "condition", "criteria",
+                  "cause", "effect", "recommendation", "date_found", "severity",
+                  "owner", "due_date"]
 
 
 class ControlTestForm(OrgScopedForm):
@@ -113,9 +114,12 @@ class SampleForm(OrgScopedForm):
 
 
 class ActionForm(OrgScopedForm):
+    # Not a model field: needed when a published issue's action due date changes.
+    reason = forms.CharField(required=False, max_length=500)
+
     class Meta:
         model = Action
-        fields = ["issue", "owner", "title", "due_date", "status"]
+        fields = ["issue", "owner", "title", "due_date"]
 
 
 class ProjectTypeForm(forms.ModelForm):

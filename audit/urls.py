@@ -38,5 +38,11 @@ urlpatterns = [
     path("deleted/", views.deleted_list, name="deleted_list"),
     path("records/<str:model_key>/<uuid:pk>/delete/confirm/", views.record_delete_confirm,
          name="record_delete_confirm"),
+    path("issues/<uuid:pk>/publish/", views.issue_publish, name="issue_publish"),
+    path("issues/<uuid:pk>/close/", views.issue_close, name="issue_close"),
+    path("actions/<uuid:pk>/submit/", views.action_submit, name="action_submit"),
+    path("actions/<uuid:pk>/close/", views.action_close, name="action_close"),
+    path("actions/<uuid:pk>/reject/", views.action_reject, name="action_reject"),
+    path("my-actions/", views.my_actions, name="my_actions"),
     path("report.csv", views.audit_report, name="report"),
 ]

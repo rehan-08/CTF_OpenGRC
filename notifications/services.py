@@ -50,3 +50,17 @@ def notify_assigned(action):
     org_name = action.organization.name
     transaction.on_commit(lambda: async_task(
         "notifications.emails.send_assignment_email", recipient, name, title, due, org_name))
+
+
+def notify_issue_published(issue):
+    """Email the issue's owner when the issue is published. Queued after commit."""
+    owner = issue.owner
+    if owner is None:
+        return
+    recipient = owner.email
+    name = owner.get_full_name() or owner.username
+    title = f"Issue published: {issue.title}"
+    due = issue.due_date.isoformat() if issue.due_date else "not set"
+    org_name = issue.organization.name
+    transaction.on_commit(lambda: async_task(
+        "notifications.emails.send_assignment_email", recipient, name, title, due, org_name))

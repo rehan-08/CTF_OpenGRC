@@ -16,4 +16,20 @@
   <dd class="col-sm-9">{{ value|default:"-" }}</dd>
 {% endfor %}
 </dl>
+{% if workflow %}
+<div class="bg-white p-3 mt-3">
+  <h2 class="h6">Next step</h2>
+  {% for step in workflow %}
+  <form method="post" action="{{ step.url }}" class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="expected_version" value="{{ step.version }}">
+    {% if step.field %}
+    <label class="form-label" for="f-{{ step.field }}">{{ step.field_label }}</label>
+    <textarea id="f-{{ step.field }}" name="{{ step.field }}" class="form-control mb-2" rows="2"></textarea>
+    {% endif %}
+    <button class="btn btn-sm btn-primary">{{ step.label }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% endif %}
 {% endblock %}

@@ -7,7 +7,7 @@ import io
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
@@ -53,7 +53,7 @@ def _detail(request, model, pk, *, key, title, fields):
     role = request.user.role
     return render(request, "audit/detail.html", {
         "title": title, "back": reverse(LIST_URLS[key]), "fields": fields(obj),
-        "obj": obj, "key": key,
+        "obj": obj, "key": key, "workflow": _workflow(request.user, key, obj),
         "edit_url": reverse(f"audit:{key}_edit", args=[obj.pk]) if role in WRITE_ROLES else None,
         "can_delete": role in services.DELETE_ROLES,
     })
@@ -68,7 +68,7 @@ def _edit(request, model, pk, form_class, key, *, title, update):
         kwargs["project_id"] = obj.project_id              # the project never changes on edit
     form = form_class(request.POST or None, **kwargs)
     # Only the editable fields reach the page (defence in depth; the service checks again).
-    keep = set(services.EDITABLE[key]) | {"expected_version"}
+    keep = set(services.EDITABLE[key]) | {"expected_version", "reason"}
     for name in list(form.fields):
         if name not in keep and not name.startswith("cf_"):
             del form.fields[name]
@@ -78,6 +78,8 @@ def _edit(request, model, pk, form_class, key, *, title, update):
     if request.method == "POST" and form.is_valid():
         changes = {name: form.cleaned_data[name] for name in services.EDITABLE[key]}
         extra = {"custom_values": form.custom_values} if mixin else {}
+        if key == "action":
+            extra["reason"] = form.cleaned_data.get("reason", "")
         try:
             update(request.user, pk, expected_version=form.cleaned_data["expected_version"],
                    **extra, **changes)
@@ -309,11 +311,14 @@ def issue_create(request):
     if request.method == "POST" and form.is_valid():
         data = form.cleaned_data
         try:
-            services.create_issue(request.user, project=data["project"], control=data["control"],
-                                  title=data["title"], description=data["description"],
-                                  severity=data["severity"], status=data["status"],
-                                  owner=data["owner"], due_date=data["due_date"],
-                                  custom_values=form.custom_values)
+            services.create_issue(
+                request.user, project=data["project"], control=data["control"],
+                title=data["title"], description=data["description"], severity=data["severity"],
+                owner=data["owner"], due_date=data["due_date"], date_found=data["date_found"],
+                condition=data["condition"], criteria=data["criteria"], cause=data["cause"],
+                effect=data["effect"], recommendation=data["recommendation"],
+                custom_values=form.custom_values,
+            )
         except (InvalidInput, Conflict) as error:
             form.add_error(None, str(error))
         else:
@@ -325,7 +330,9 @@ def issue_create(request):
 def issue_detail(request, pk):
     return _detail(request, Issue, pk, key="issue", title="Issue",
                    fields=lambda i: [
-                       ("Title", i.title), ("Description", i.description),
+                       ("Title", i.title), ("Description", i.description), ("Condition", i.condition),
+                       ("Criteria", i.criteria), ("Cause", i.cause), ("Effect", i.effect),
+                       ("Recommendation", i.recommendation), ("Date found", i.date_found),
                        ("Project", i.project.name),
                        ("Control", i.control.code if i.control else ""),
                        ("Severity", i.severity), ("Status", i.get_status_display()),
@@ -370,11 +377,23 @@ def action_create(request):
 
 @login_required
 def action_detail(request, pk):
-    return _detail(request, Action, pk, key="action", title="Action",
-                   fields=lambda a: [
-                       ("Title", a.title), ("Issue", a.issue.title), ("Owner", a.owner.email),
-                       ("Due", a.due_date), ("Status", a.get_status_display()),
-                   ])
+    fields = lambda a: [
+        ("Title", a.title), ("Issue", a.issue.title), ("Owner", a.owner.email),
+        ("Due", a.due_date), ("Status", a.get_status_display()),
+        ("Submission note", a.submission_note), ("Auditor comment", a.auditor_comment),
+        ("Overdue", "Yes" if a.is_overdue else "No"),
+    ]
+    if request.user.role == User.Role.BUSINESS_USER:
+        # A business user reads only their own actions, on published issues (architecture 6.2).
+        obj = get_object_or_404(
+            scoped_queryset(Action, request.user).filter(owner=request.user)
+            .exclude(issue__status=Issue.Status.DRAFT), pk=pk)
+        return render(request, "audit/detail.html", {
+            "title": "Action", "back": reverse("audit:my_actions"), "fields": fields(obj),
+            "obj": obj, "key": "action", "workflow": _workflow(request.user, "action", obj),
+            "edit_url": None, "can_delete": False,
+        })
+    return _detail(request, Action, pk, key="action", title="Action", fields=fields)
 
 
 @login_required
@@ -514,3 +533,91 @@ def record_delete_confirm(request, model_key, pk):
         "obj": obj, "key": model_key, "label": type(obj).__name__,
         "name": services.record_name(obj), "back": reverse(LIST_URLS[model_key]),
     })
+
+
+# Issue and action workflow (architecture section 8.3). Every step is a POST.
+# The service checks: lookup (404), role (403), version (409), data (400), state (409).
+
+def _version(request):
+    return request.POST.get("expected_version", "")
+
+
+def _step(request, step, back):
+    try:
+        step()
+    except (InvalidInput, Conflict) as error:
+        status = 409 if isinstance(error, Conflict) else 400
+        return _notice(request, str(error), back=back, status=status)
+    return redirect(back)
+
+
+@login_required
+@require_POST
+def issue_publish(request, pk):
+    back = reverse("audit:issue_detail", args=[pk])
+    return _step(request, lambda: services.publish_issue(
+        request.user, pk, expected_version=_version(request)), back)
+
+
+@login_required
+@require_POST
+def issue_close(request, pk):
+    back = reverse("audit:issue_detail", args=[pk])
+    return _step(request, lambda: services.close_issue(
+        request.user, pk, expected_version=_version(request)), back)
+
+
+@login_required
+@require_POST
+def action_submit(request, pk):
+    back = reverse("audit:action_detail", args=[pk])
+    note = request.POST.get("note", "")
+    return _step(request, lambda: services.submit_action(
+        request.user, pk, expected_version=_version(request), note=note), back)
+
+
+@login_required
+@require_POST
+def action_close(request, pk):
+    back = reverse("audit:action_detail", args=[pk])
+    return _step(request, lambda: services.close_action(
+        request.user, pk, expected_version=_version(request)), back)
+
+
+@login_required
+@require_POST
+def action_reject(request, pk):
+    back = reverse("audit:action_detail", args=[pk])
+    comment = request.POST.get("comment", "")
+    return _step(request, lambda: services.reject_action(
+        request.user, pk, expected_version=_version(request), comment=comment), back)
+
+
+@login_required
+def my_actions(request):
+    return render(request, "audit/my_actions.html", {"actions": services.my_actions(request.user)})
+
+
+def _step_button(label, url, obj, *, field=None, field_label=""):
+    return {"label": label, "url": url, "field": field,
+            "field_label": field_label, "version": obj.version}
+
+
+def _workflow(user, key, obj):
+    """The next steps this user may take right now. The service checks again on the POST."""
+    role, steps = user.role, []
+    if key == "issue":
+        if obj.status == Issue.Status.DRAFT and role in services.PUBLISH_ROLES:
+            steps.append(_step_button("Publish", reverse("audit:issue_publish", args=[obj.pk]), obj))
+        if obj.status == Issue.Status.OPEN and role in services.WRITE_ROLES:
+            steps.append(_step_button("Close issue", reverse("audit:issue_close", args=[obj.pk]), obj))
+    if key == "action":
+        if (obj.status == Action.Status.OPEN and role in services.SUBMIT_ROLES
+                and obj.owner_id == user.pk):
+            steps.append(_step_button("Submit", reverse("audit:action_submit", args=[obj.pk]), obj,
+                                      field="note", field_label="Submission note"))
+        if obj.status == Action.Status.SUBMITTED and role in services.WRITE_ROLES:
+            steps.append(_step_button("Close action", reverse("audit:action_close", args=[obj.pk]), obj))
+            steps.append(_step_button("Reject", reverse("audit:action_reject", args=[obj.pk]), obj,
+                                      field="comment", field_label="Reason for rejecting"))
+    return steps
