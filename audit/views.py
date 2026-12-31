@@ -488,12 +488,29 @@ def audit_report(request):
     return response
 
 
+HISTORY_BACK = {**LIST_URLS, "control": "controls:list", "evidence": "controls:list"}
+
+
 @login_required
 def record_history(request, model_key, pk):
-    try:
-        label, rows = services.history_for(request.user, model_key, pk)
-    except (Http404, PermissionDenied):
-        raise
+    # The service checks the lookup first (404) and the role second (403).
+    label, rows = services.history_for(request.user, model_key, pk)
     return render(request, "audit/history.html", {
-        "label": label, "rows": rows, "back": reverse(LIST_URLS[model_key]),
+        "label": label, "rows": rows, "back": reverse(HISTORY_BACK[model_key]),
+    })
+
+
+@role_required(*services.ADMIN_ROLES)
+def deleted_list(request):
+    return render(request, "audit/deleted.html", {
+        "rows": services.list_deleted(request.user),
+    })
+
+
+@login_required
+def record_delete_confirm(request, model_key, pk):
+    obj = services.candidate_for_delete(request.user, model_key=model_key, pk=pk)
+    return render(request, "audit/confirm_delete.html", {
+        "obj": obj, "key": model_key, "label": type(obj).__name__,
+        "name": services.record_name(obj), "back": reverse(LIST_URLS[model_key]),
     })

@@ -7,13 +7,7 @@
   <div class="d-flex gap-2">
     <a class="btn btn-sm btn-outline-secondary" href="{% url 'audit:record_history' key obj.pk %}">History</a>
     {% if edit_url %}<a class="btn btn-sm btn-outline-primary" href="{{ edit_url }}">Edit</a>{% endif %}
-    {% if can_delete %}
-    <form method="post" action="{% url 'audit:record_delete' key obj.pk %}">
-      {% csrf_token %}
-      <input type="hidden" name="expected_version" value="{{ obj.version }}">
-      <button class="btn btn-sm btn-outline-danger">Delete</button>
-    </form>
-    {% endif %}
+    {% if can_delete %}<a class="btn btn-sm btn-outline-danger" href="{% url 'audit:record_delete_confirm' key obj.pk %}">Delete</a>{% endif %}
   </div>
 </div>
 <dl class="row bg-white p-3">

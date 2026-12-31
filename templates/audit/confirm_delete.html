@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Delete{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; Back</a>
+<h1 class="h4 mt-2 mb-3">Delete {{ label }} {{ name }}?</h1>
+<p>An admin can restore it later from the deleted-records page. A record that still has live children cannot be deleted.</p>
+<form method="post" action="{% url 'audit:record_delete' key obj.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="expected_version" value="{{ obj.version }}">
+  <button class="btn btn-danger">Delete {{ name }}</button>
+  <a class="btn btn-outline-secondary" href="{{ back }}">Cancel</a>
+</form>
+{% endblock %}

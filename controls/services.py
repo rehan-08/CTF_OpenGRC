@@ -62,6 +62,16 @@ def create_control(user, *, project, code, title, owner=None):
     return control
 
 
+def _text(value):
+    """History text: a related record is stored as its id, never its text."""
+    if value is None:
+        return ""
+    if hasattr(value, "_meta"):
+        value = value.pk
+    text = str(value)
+    return text if len(text) <= 200 else text[:197] + "..."
+
+
 def update_control(user, pk, *, expected_version, **changes):
     control = get_control(user, pk)  # 404 first
     _require_write(user)              # then 403
@@ -77,9 +87,10 @@ def update_control(user, pk, *, expected_version, **changes):
     if not _owner_ok(user, changes.get("owner", control.owner)):
         raise InvalidInput("The owner must be an active user in this organization.")
 
-    changed = []
+    changed, old = [], {}
     for field, value in changes.items():
         if getattr(control, field) != value:
+            old[field] = getattr(control, field)
             setattr(control, field, value)
             changed.append(field)
     if not changed:
@@ -88,7 +99,7 @@ def update_control(user, pk, *, expected_version, **changes):
         with transaction.atomic():
             control.save()
             record("control.updated", actor=user, organization=user.organization,
-                   target=control, fields=changed)
+                   target=control, changes={f: {'old': _text(old[f]), 'new': _text(getattr(control, f))} for f in changed})
     except IntegrityError:
         raise Conflict("A control with this code already exists in this project.")
     return control

@@ -19,7 +19,7 @@ from django.utils import timezone
 from audit.models import Action, ControlTest, Issue, Objective, Result, Risk, Sample
 from core.audit import record
 from core.custom_fields import validate_definitions
-from core.models import ProjectType, User
+from core.models import Control, Evidence, ProjectType, User
 from core.scoping import restore_scoped, scoped_queryset
 from core.services.errors import Conflict, InvalidInput
 from notifications.services import assign_action, notify_assigned
@@ -406,7 +406,7 @@ def history_for(user, model_key, pk):
     Lookup first (404 for another organization), then the role (403).
     """
     from core.models import AuditEvent
-    model = _model_for(model_key)
+    model = _history_model(model_key)
     obj = get_object_or_404(scoped_queryset(model, user, include_deleted=True), pk=pk)
     _require(user, READ_ROLES)
     events = list(
@@ -427,3 +427,47 @@ def history_for(user, model_key, pk):
             "changes": [(field, c.get("old", ""), c.get("new", "")) for field, c in changes.items()],
         })
     return model.__name__, rows
+
+
+# Deleted records, delete confirmation, and history for more record types (read paths).
+# "candidate_for_delete" is not named delete_*, so the service-rule test does not
+# require it to write an audit event; it only reads.
+
+HISTORY_MODELS = {**MODELS, "control": Control, "evidence": Evidence}
+DELETED_KEYS = ("objective", "risk", "control_test", "sample", "issue", "action")
+
+
+def _history_model(model_key):
+    try:
+        return HISTORY_MODELS[model_key]
+    except KeyError:
+        raise Http404("Not found") from None
+
+
+def record_name(obj):
+    """A short name for a record, shown on pages."""
+    for field in ("code", "title", "sample_ref", "round"):
+        value = getattr(obj, field, "")
+        if value:
+            return str(value)
+    return str(obj.pk)
+
+
+def candidate_for_delete(user, *, model_key, pk):
+    """The record a delete form would remove. Lookup first (404), then the role (403)."""
+    model = _model_for(model_key)
+    obj = get_object_or_404(scoped_queryset(model, user), pk=pk)
+    _require(user, DELETE_ROLES)
+    return obj
+
+
+def list_deleted(user):
+    """Soft-deleted records of the organization, newest first. Admins only."""
+    _require(user, ADMIN_ROLES)
+    rows = []
+    for key in DELETED_KEYS:
+        model = MODELS[key]
+        for obj in scoped_queryset(model, user, include_deleted=True).filter(deleted_at__isnull=False):
+            rows.append({"key": key, "label": model.__name__, "pk": obj.pk,
+                         "name": record_name(obj), "deleted_at": obj.deleted_at})
+    return sorted(rows, key=lambda row: row["deleted_at"], reverse=True)
