@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Risk control matrix{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; Back</a>
+<h1 class="h4 mt-2 mb-3">Risk control matrix</h1>
+<table class="table table-sm bg-white">
+  <thead><tr><th>Risk</th><th>Score</th><th>Rating</th><th>Linked controls</th><th>Actions</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.risk.code }} {{ row.risk.title }}
+        {% if row.not_covered %}<span class="badge bg-warning text-dark">Not covered</span>{% endif %}</td>
+      <td>{{ row.score|default:"-" }}</td>
+      <td>{{ row.rating|default:"-" }}</td>
+      <td>{% for c in row.controls %}{{ c.code }}{% if not forloop.last %}, {% endif %}{% empty %}-{% endfor %}</td>
+      <td>
+        <form method="post" action="{% url 'planning:score_risk' project_pk row.risk.pk %}" class="d-flex gap-1 mb-1">
+          {% csrf_token %}
+          <input class="form-control form-control-sm" style="width:5rem" name="likelihood" type="number" min="1" max="5" placeholder="Likelihood">
+          <input class="form-control form-control-sm" style="width:5rem" name="impact" type="number" min="1" max="5" placeholder="Impact">
+          <button class="btn btn-sm btn-outline-primary">Score</button>
+        </form>
+        <form method="post" action="{% url 'planning:link' project_pk row.risk.pk %}" class="d-flex gap-1">
+          {% csrf_token %}
+          <select name="control" class="form-select form-select-sm">
+            {% for c in controls %}<option value="{{ c.pk }}">{{ c.code }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-sm btn-outline-secondary">Link</button>
+        </form>
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">No risks in this project.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<h2 class="h6">Controls that mitigate no risk</h2>
+<ul>{% for c in controls_without_risk %}<li>{{ c.code }}</li>{% empty %}<li>None</li>{% endfor %}</ul>
+{% endblock %}

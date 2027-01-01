@@ -31,3 +31,5 @@ urlpatterns += [
     path("projects/<uuid:project_pk>/members/<uuid:membership_pk>/remove/",
          membership_views.member_remove, name="project_member_remove"),
 ]
+
+urlpatterns += [path("planning/", include("planning.urls"))]

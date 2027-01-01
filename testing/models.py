@@ -89,3 +89,39 @@ class ReviewNote(OrgScopedModel):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class SampleAttributeResult(OrgScopedModel):
+    """The result of one test attribute on one sample (architecture section 9).
+    An exception or a not-applicable result needs a note."""
+
+    class Result(models.TextChoices):
+        PASS = "PASS", "Pass"
+        FAIL = "FAIL", "Exception"
+        NOT_APPLICABLE = "NOT_APPLICABLE", "Not applicable"
+
+    sample = models.ForeignKey("audit.Sample", on_delete=models.PROTECT, related_name="attribute_results")
+    attribute = models.ForeignKey("planning.ControlAttribute", on_delete=models.PROTECT, related_name="results")
+    result = models.CharField(max_length=20, choices=Result.choices)
+    note = models.TextField(blank=True)
+    recorded_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="attribute_results")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["sample", "attribute"],
+                                    condition=Q(deleted_at__isnull=True),
+                                    name="uniq_live_sample_attribute"),
+        ]
+
+
+def overall_result(results, expected):
+    """A sample fails if any attribute fails; it passes when every attribute passes or is
+    not applicable and at least one passes; otherwise it is not tested yet."""
+    values = [r.result for r in results]
+    if any(v == "FAIL" for v in values):
+        return "FAIL"
+    if len(values) < expected:
+        return "NOT_TESTED"  # an attribute still has no result
+    if values and any(v == "PASS" for v in values) and all(v in ("PASS", "NOT_APPLICABLE") for v in values):
+        return "PASS"
+    return "NOT_TESTED"

@@ -206,3 +206,9 @@ if "test" in __import__("sys").argv[1:2]:
 # Control testing (KAN-66 gaps): plans, sign-offs, review notes.
 if "testing" not in INSTALLED_APPS:
     INSTALLED_APPS += ["testing"]
+
+
+# Planning (risk scores, mitigations, test attributes) and data checks.
+for _app in ("planning", "datachecks"):
+    if _app not in INSTALLED_APPS:
+        INSTALLED_APPS += [_app]

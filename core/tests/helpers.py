@@ -42,6 +42,17 @@ def make_project(org, name="FY2026 Audit"):
     return project
 
 
+def make_new_project(org, name):
+    """A second, distinct project in the same organization. Use this when a test needs
+    two projects; make_project returns the same one for the same name."""
+    return Project.objects.create(
+        organization=org,
+        name=name,
+        fiscal_year=2026,
+        project_type=make_project_type(org),
+    )
+
+
 def make_control(org, code, owner=None):
     return Control.objects.create(
         organization=org,

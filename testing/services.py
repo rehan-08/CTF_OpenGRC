@@ -236,3 +236,59 @@ def my_work(user):
             continue
         rows.append({"test": test, "step": step, "open_notes": open_notes})
     return rows
+
+
+def record_attribute_result(user, *, sample_pk, attribute_pk, result, note=""):
+    """Record one attribute's result on a sample. Voids both sign-offs (architecture 8.3)."""
+    from audit.models import Sample
+    from core.audit import record
+    from core.scoping import can_act_on_project, visible_projects
+    from planning.models import ControlAttribute
+    from testing.models import SampleAttributeResult
+
+    if result not in SampleAttributeResult.Result.values:
+        raise InvalidInput("Choose Pass, Exception or Not applicable.")
+    note = (note or "").strip()
+    if result != SampleAttributeResult.Result.PASS and not note:
+        raise InvalidInput("An exception or a not-applicable result needs a note.")
+    if len(note) > NOTE_MAX:
+        raise InvalidInput(f"A note is at most {NOTE_MAX} characters.")
+    with transaction.atomic():
+        visible = visible_projects(user)
+        sample = get_object_or_404(
+            scoped_queryset(Sample, user).select_for_update()
+            .filter(control_test__control__project__in=visible), pk=sample_pk)
+        control = sample.control_test.control
+        if user.role not in WRITE_ROLES or not can_act_on_project(user, control.project, "test_and_sign_prep"):
+            raise PermissionDenied
+        attribute = get_object_or_404(
+            scoped_queryset(ControlAttribute, user).filter(control=control), pk=attribute_pk)
+        current = (scoped_queryset(SampleAttributeResult, user).select_for_update()
+                   .filter(sample=sample, attribute=attribute).first())
+        if current is None:
+            current = SampleAttributeResult(organization=user.organization, sample=sample,
+                                            attribute=attribute, recorded_by=user)
+            old = ""
+        else:
+            old = current.result
+        current.result = result
+        current.note = note
+        current.recorded_by = user
+        current.save()
+        SignOff.void_for(sample.control_test)
+        record("testing.attribute_result.recorded", actor=user, organization=user.organization,
+               target=current, changes={"result": {"old": old, "new": result}})
+    return current
+
+
+def sample_overall(user, *, sample_pk):
+    from audit.models import Sample
+    from core.scoping import visible_projects
+    from testing.models import SampleAttributeResult, overall_result
+
+    sample = get_object_or_404(
+        scoped_queryset(Sample, user).filter(control_test__control__project__in=visible_projects(user)),
+        pk=sample_pk)
+    from planning.models import ControlAttribute
+    expected = scoped_queryset(ControlAttribute, user).filter(control=sample.control_test.control).count()
+    return overall_result(list(scoped_queryset(SampleAttributeResult, user).filter(sample=sample)), expected)
