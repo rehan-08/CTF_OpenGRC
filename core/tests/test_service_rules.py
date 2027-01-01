@@ -22,6 +22,8 @@ SERVICE_FILES = [
 ]
 WRITE_PREFIXES = ("create_", "update_", "delete_", "restore_", "store_", "publish_", "close_",
                   "submit_", "reject_", "set_", "link_", "unlink_", "add_", "remove_", "record_")
+# Read-only helpers that happen to start with a write prefix.
+READ_HELPERS = {"record_name"}
 RECORDING_CALLS = {"record", "_write", "_create", "_update", "_soft_delete", "_transition",
                    "restore_scoped", "restore_record"}
 
@@ -46,7 +48,9 @@ class ServiceRulesTests(SimpleTestCase):
         problems = []
         for rel in SERVICE_FILES:
             for node in _tree(rel).body:
-                if isinstance(node, ast.FunctionDef) and node.name.startswith(WRITE_PREFIXES):
+                if (isinstance(node, ast.FunctionDef)
+                        and node.name.startswith(WRITE_PREFIXES)
+                        and node.name not in READ_HELPERS):
                     if not (_calls(node) & RECORDING_CALLS):
                         problems.append(f"{rel}:{node.name}")
         self.assertEqual(problems, [], "these writes do not record an audit event")

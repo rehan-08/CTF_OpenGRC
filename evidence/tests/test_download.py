@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.models import Evidence, User
-from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_user
+from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_user, join_project, make_project
 
 IN_MEMORY = {
     "default": {"BACKEND": "django.core.files.storage.InMemoryStorage"},
@@ -29,6 +29,7 @@ class EvidenceDownloadTests(TestCase):
         self.own = make_control(self.kestrel, "P2P-02", owner=self.owner)
         self.others = make_control(self.kestrel, "P2P-04", owner=self.other_owner)
         self.blue_control = make_control(self.blue, "BH-AP-01", owner=self.blue_admin)
+        join_project(self.auditor, make_project(self.kestrel))
 
     def make_evidence(self, control, *, name="scan.png", detected="png",
                       status=Evidence.Status.CLEAN, data=PNG):
@@ -88,6 +89,7 @@ class EvidenceDownloadTests(TestCase):
                 self.assertEqual(self.client.get(self.url(ev)).status_code, 404)
 
     def test_viewer_can_read_any_control_in_own_organization(self):
+        join_project(self.viewer, make_project(self.kestrel), role="VIEWER")
         ev = self.make_evidence(self.others)
         self.client.force_login(self.viewer)
         self.assertEqual(self.client.get(self.url(ev)).status_code, 200)

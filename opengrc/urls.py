@@ -40,6 +40,9 @@ urlpatterns += [
     path("directory/users/<int:pk>/", directory_views.user_detail, name="directory_user"),
 ]
 
+from evidence import links as evidence_links  # noqa: E402
+urlpatterns += [path("evidence/<uuid:pk>/download-url/", evidence_links.download_url,
+                    name="evidence_download_url")]
 from audit import my_issues  # noqa: E402
 from integrations import views as integration_views  # noqa: E402
 urlpatterns += [

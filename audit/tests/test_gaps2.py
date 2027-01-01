@@ -6,7 +6,7 @@ from audit.models import Risk
 from controls import services as control_services
 from core.models import Evidence, User
 from core.scoping import scoped_queryset
-from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_project, make_user
+from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_project, make_user, join_project
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -22,6 +22,7 @@ class DeletedAndHistoryTests(TestCase):
         self.blue_admin = make_user(self.blue, "admin@blue.example", User.Role.ADMIN)
         self.project = make_project(self.kestrel)
         self.control = make_control(self.kestrel, "P2P-02", owner=self.owner)
+        join_project(self.auditor, make_project(self.kestrel))
         self.risk = Risk.objects.create(organization=self.kestrel, project=self.project,
                                         code="R-1", title="Fraud", likelihood="High", impact="High")
         self.blue_risk = Risk.objects.create(organization=self.blue, project=make_project(self.blue),

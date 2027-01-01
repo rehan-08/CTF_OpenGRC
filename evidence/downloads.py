@@ -10,12 +10,13 @@
 import re
 
 from django.contrib.auth.decorators import login_required
+from django.core import signing
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 
 from core.audit import record
 from core.models import Evidence, User
-from core.scoping import scoped_queryset
+from core.scoping import scoped_queryset, visible_projects
 
 INLINE_TYPES = {"png": "image/png", "jpg": "image/jpeg"}
 DOWNLOAD_TYPES = {
@@ -33,12 +34,33 @@ def _download_name(original):
     return base.lstrip(".") or "evidence"
 
 
+LINK_SALT = "evidence-download-link"
+LINK_MAX_AGE = 300  # seconds (architecture 11: a 5-minute link)
+
+
+def _check_link(request, evidence):
+    """A link carries the evidence id and the user it was made for. It expires after
+    LINK_MAX_AGE seconds. Sessions without a link are still checked by the view above."""
+    token = request.GET.get("t")
+    if token is None:
+        return
+    try:
+        payload = signing.loads(token, salt=LINK_SALT, max_age=LINK_MAX_AGE)
+    except signing.BadSignature as error:  # includes SignatureExpired
+        raise Http404("This link has expired or is not valid.") from error
+    if payload.get("id") != str(evidence.pk) or payload.get("uid") != request.user.pk:
+        raise Http404("This link has expired or is not valid.")
+
+
 @login_required
 def evidence_file(request, pk):
     queryset = scoped_queryset(Evidence, request.user).select_related("control")
     if request.user.role == User.Role.BUSINESS_USER:
         queryset = queryset.filter(control__owner=request.user)
+    if request.user.role != User.Role.BUSINESS_USER:
+        queryset = queryset.filter(control__project__in=visible_projects(request.user))
     evidence = get_object_or_404(queryset, pk=pk, status=Evidence.Status.CLEAN)
+    _check_link(request, evidence)
     record("evidence.downloaded", actor=request.user, organization=request.user.organization,
            target=evidence)
 

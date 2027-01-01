@@ -2,7 +2,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.models import User
-from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_user
+from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_user, join_project, make_project
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -17,6 +17,7 @@ class ControlAccessTests(TestCase):
         self.p2p04 = make_control(self.kestrel, "P2P-04", owner=self.raj)
         self.blue_control = make_control(self.blue, "BH-AP-01")
         self.list_url = reverse("controls:list")
+        join_project(self.priya, make_project(self.kestrel))
 
     def test_not_signed_in_is_redirected_on_list_and_detail(self):
         for url in [self.list_url, reverse("controls:detail", args=[self.p2p02.pk])]:

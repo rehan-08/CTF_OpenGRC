@@ -15,6 +15,8 @@ from core.services.errors import Conflict, InvalidInput
 
 R = User.Role
 SEE_ALL_CONTROLS = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR, R.VIEWER})
+from core.scoping import visible_projects
+
 WRITE_CONTROLS = frozenset({R.ADMIN, R.PROJECT_MANAGER, R.AUDITOR})
 EDITABLE_FIELDS = ("code", "title", "owner")
 
@@ -23,6 +25,8 @@ def _visible_controls(user):
     queryset = scoped_queryset(Control, user).select_related("owner", "project")
     if user.role not in SEE_ALL_CONTROLS:
         queryset = queryset.filter(owner=user)  # business users: their own controls only
+    else:
+        queryset = queryset.filter(project__in=visible_projects(user))  # T4: members only
     return queryset
 
 

@@ -6,7 +6,7 @@ from django.urls import reverse
 from controls import services
 from core.models import AuditEvent, User
 from core.services.errors import Conflict, InvalidInput
-from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_project, make_user
+from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_project, make_user, join_project
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS, AI_ENABLED=False)
@@ -24,6 +24,7 @@ class ControlServiceTests(TestCase):
         self.control = make_control(self.kestrel, "P2P-02", owner=self.owner)
         self.other_control = make_control(self.kestrel, "P2P-04", owner=self.other_owner)
         self.blue_control = make_control(self.blue, "BH-1")
+        join_project(self.auditor, make_project(self.kestrel))
 
     def version(self, control):
         control.refresh_from_db()
@@ -104,6 +105,7 @@ class ControlServiceTests(TestCase):
                                     expected_version=self.version(self.control), title="x")
 
     def test_viewer_cannot_update(self):
+        join_project(self.viewer, self.project, role="VIEWER")
         with self.assertRaises(PermissionDenied):
             services.update_control(self.viewer, self.control.pk,
                                     expected_version=self.version(self.control), title="x")
@@ -125,6 +127,7 @@ class ControlPageTests(TestCase):
         self.other_owner = make_user(self.kestrel, "raj@kestrel.example", User.Role.BUSINESS_USER)
         self.control = make_control(self.kestrel, "P2P-02", owner=self.owner)
         self.other_control = make_control(self.kestrel, "P2P-04", owner=self.other_owner)
+        join_project(self.auditor, make_project(self.kestrel))
 
     def test_create_page_is_forbidden_for_a_viewer(self):
         self.client.force_login(self.viewer)

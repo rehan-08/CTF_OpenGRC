@@ -10,7 +10,7 @@ from django.urls import reverse
 
 from accounts.services import create_invite
 from core.models import Invite, User
-from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_user
+from core.tests.helpers import FAST_HASHERS, make_control, make_org, make_user, join_project, make_project
 
 NEW_PASSWORD = "a-strong-passphrase-2026"
 
@@ -27,9 +27,17 @@ class ViewRuleMatrixTests(TestCase):
         self.own_control = make_control(self.kestrel, "P2P-02", owner=self.owner)
         self.other_control = make_control(self.kestrel, "P2P-04", owner=self.other_owner)
         self.blue_control = make_control(self.blue, "BH-AP-01")
+        project = make_project(self.kestrel)
+        join_project(make_user(self.kestrel, "auditor-member@kestrel.example", User.Role.AUDITOR), project)
+        self.project = project
 
     def role_user(self, role):
-        return make_user(self.kestrel, f"{role.value}@kestrel.example", role)
+        user = make_user(self.kestrel, f"{role.value}@kestrel.example", role)
+        if role in (User.Role.PROJECT_MANAGER, User.Role.AUDITOR, User.Role.VIEWER):
+            project_role = {"project_manager": "MANAGER", "auditor": "AUDITOR",
+                            "viewer": "VIEWER"}[role.value]
+            join_project(user, self.project, role=project_role)
+        return user
 
     # Not signed in
 

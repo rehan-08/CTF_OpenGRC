@@ -84,3 +84,13 @@ def run_queued(name, *args, **kwargs):
 
     module_name, func_name = name.rsplit(".", 1)
     return getattr(importlib.import_module(module_name), func_name)(*args, **kwargs)
+
+
+def join_project(user, project, role="AUDITOR"):
+    """Make a user a member of a project. Tests that expect a user to see a project's
+    controls or evidence must call this; outsider tests must not."""
+    from core.models import ProjectMember
+    return ProjectMember.objects.get_or_create(
+        organization=user.organization, project=project, user=user,
+        defaults={"role": role},
+    )[0]
