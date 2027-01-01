@@ -1,12 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Set up your account{% endblock %}
+{% block title %}Accept invite{% endblock %}
 {% block content %}
+<h1 class="h4 mb-3">Accept your invite</h1>
 {% if invalid %}
-  <div class="alert alert-danger">This invite link is invalid, expired or already used. Ask your admin for a new invite.</div>
+  <div class="alert alert-danger">{{ message|default:"This invite link is not valid. It may have been used or expired." }}</div>
+  <a href="{% url 'accounts:login' %}">Go to sign in</a>
 {% else %}
-  <h1 class="h4 mb-3">Set up your openGRC account</h1>
   <form method="post" class="col-md-5">
     {% csrf_token %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors.0 }}</div>{% endif %}
     {{ form.as_p }}
     <button class="btn btn-primary">Create account</button>
   </form>

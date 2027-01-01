@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Upload evidence{% endblock %}
+{% block content %}
+<a href="{% url 'controls:detail' control.pk %}">&larr; {{ control.code }}</a>
+<h1 class="h4 mt-2 mb-3">Upload evidence for {{ control.code }}</h1>
+<form method="post" enctype="multipart/form-data" class="col-md-6">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button class="btn btn-primary">Upload</button>
+</form>
+{% endblock %}

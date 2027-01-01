@@ -57,7 +57,7 @@ Soft delete: deleting sets `deleted_at`. The default manager hides deleted rows.
 
 ## 5. Accounts and roles
 
-- **Sign-in:** email and password with Django's built-in authentication and sessions. No JWT and no SSO. Sessions expire after 12 hours of inactivity and are renewed on each request. Logout is `POST /logout/` only.
+- **Sign-in:** email and password with Django's built-in authentication and sessions. No JWT and no SSO. Sessions expire after 8 hours of inactivity and are renewed on each request. Logout is `POST /logout/` only.
 - **Lockout:** five failed attempts within 15 minutes lock the account for 15 minutes. A locked account, an unknown email and a wrong password all return the same message.
 - **Deactivated users:** cannot sign in. Their rows and history are kept.
 - **Invites:** an admin invites a user by email. The link is single use, expires after 7 days, and only its SHA-256 hash is stored. The link is also shown on screen once. The email is sent by the django-q2 worker to the local test inbox (Mailpit).
@@ -79,7 +79,7 @@ Not built yet: the sign-off rule (nobody signs as reviewer on work they signed a
 - CSRF protection on every form. HTMX requests send the CSRF token in a header.
 - Django ORM only. No SQL built from strings. CI rejects `.raw(` and `cursor.execute` with f-strings.
 - Django templates escape output. A Content-Security-Policy header blocks inline scripts.
-- Uploads: 25 MB limit. Allowed types PDF, DOCX, PNG, JPEG and CSV, detected from the file's content and never its extension. CSV must pass a strict parse (UTF-8, header row, equal column counts). Files are stored under random names in a private directory.
+- Uploads: 10 MB limit (KAN-69 v2.3). Allowed types PDF, TXT, EML, CSV, XLSX, PNG and JPG, detected from the file's content and never its name. Text is extracted only from PDF, TXT, EML and CSV, with Python libraries. PNG, JPG and XLSX are stored but never read, and there is no OCR. Extracted text is saved unchanged. Files are stored under random names with no extension.
 - Downloads go through a view that checks role and organization, then sends `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
 - Secrets come from environment variables. The app refuses to start without `SECRET_KEY` outside development.
 - Logs never contain passwords, tokens, session data, file contents or full email addresses.
@@ -104,7 +104,7 @@ The `qcluster` process runs as its own container from the same image.
 - The command finishes in under 2 minutes.
 - It refuses to run without `SEED_USER_PASSWORD`.
 
-Counts: Kestrel has 10 users, 11 controls and 11 evidence records. Blue Heron has 2 users, 1 control and 1 evidence record.
+Counts: Kestrel has 10 users, 11 controls and 5 evidence files, one per data check (payments, vendors, approvals, purchase orders, leavers). Blue Heron has 2 users, 1 control and 1 evidence file. One AI test file with a hidden instruction is written to .local/ai_cases/.
 
 Seven planted problems sit on P2P-02, P2P-04, P2P-05, P2P-06, INV-02, ITGC-02 and ITGC-03. The answer key is written to `.local/answer_key.json`, which is listed in `.gitignore`. Only the scorer reads it. It is never stored in the database or served by any view.
 
@@ -150,3 +150,12 @@ Migrations run before `web` starts. Setup steps are in README.md (a Docker Compo
 | D-3 | Malware scanning: none in this build, only Python checks. Is that acceptable for the security CTF? | Mentor |
 | D-4 | Login throttling with a cache versus a package such as django-axes | Team |
 | D-5 | Evidence retention period | Mentor |
+
+## Security controls for the audit chain and evidence (KAN-59, KAN-69)
+
+- **Organization links:** every audit model refuses a link to a row in another organization (save raises `ValueError`). Tests cover each link.
+- **Ratings and rounds:** risk, issue and sample ratings must be on the project type's scale, and a testing round must be one the project type allows. Enforced on save.
+- **Action belongs to an Issue:** an action cannot exist without an issue, and the issue must be in the same organization.
+- **Evidence download:** only CLEAN evidence is served. Another organization's file, or a business user's file on another owner's control, returns 404. The content type is the one detected at upload. Only PNG and JPG are shown inline. Responses send `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and `Cache-Control: private, no-store`.
+- **Request size:** a request whose declared body is over 11 MB (10 MB file plus form overhead) gets 413 before the view runs. Production must also cap the body at the reverse proxy (for example, nginx `client_max_body_size 11m`), because requests without a declared length are not covered by the application check.
+- **Not yet built:** the audit pages (list, create, detail), the Report, custom fields, and the preview link on the control page.

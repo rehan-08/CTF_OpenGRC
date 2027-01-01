@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Members: {{ project.name }}{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; Back</a>
+<h1 class="h4 mt-2 mb-3">Members of {{ project.name }}</h1>
+<table class="table table-sm bg-white">
+  <thead><tr><th>Person</th><th>Role on this project</th><th></th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.user.email }}</td>
+      <td>{{ row.get_role_display }}</td>
+      <td>
+        {% if can_manage %}
+        <form method="post" action="{% url 'project_member_remove' project.pk row.pk %}">
+          {% csrf_token %}<button class="btn btn-sm btn-outline-danger">Remove</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="3">No members yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if can_manage %}
+<h2 class="h6">Add a member</h2>
+<form method="post" action="{% url 'project_member_add' project.pk %}" class="row g-2 col-md-8">
+  {% csrf_token %}
+  <div class="col-md-6">
+    <select name="user" class="form-select form-select-sm">
+      {% for u in candidates %}<option value="{{ u.pk }}">{{ u.email }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-4">
+    <select name="role" class="form-select form-select-sm">
+      {% for value, label in roles %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-md-2"><button class="btn btn-sm btn-primary">Add</button></div>
+</form>
+{% endif %}
+{% endblock %}

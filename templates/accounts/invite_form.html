@@ -3,8 +3,9 @@
 {% block content %}
 <h1 class="h4 mb-3">Invite a user</h1>
 {% if link %}
-  <div class="alert alert-success">
-    Invite sent to {{ invited }}. The link is also shown here once:
+  <div class="alert {% if emailed %}alert-success{% else %}alert-warning{% endif %}">
+    {% if emailed %}An invite email is on its way to {{ invited }}.{% else %}The invite email could not be sent. Share the link below yourself.{% endif %}
+    The link is shown here once:
     <code class="d-block text-break mt-2">{{ link }}</code>
   </div>
 {% endif %}

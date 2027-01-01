@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<a href="{{ back }}">&larr; Back</a>
+<div class="d-flex justify-content-between align-items-center mt-2 mb-3">
+  <h1 class="h4 mb-0">{{ title }}</h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-sm btn-outline-secondary" href="{% url 'audit:record_history' key obj.pk %}">History</a>
+    {% if edit_url %}<a class="btn btn-sm btn-outline-primary" href="{{ edit_url }}">Edit</a>{% endif %}
+    {% if can_delete %}<a class="btn btn-sm btn-outline-danger" href="{% url 'audit:record_delete_confirm' key obj.pk %}">Delete</a>{% endif %}
+  </div>
+</div>
+<dl class="row bg-white p-3">
+{% for label, value in fields %}
+  <dt class="col-sm-3">{{ label }}</dt>
+  <dd class="col-sm-9">{{ value|default:"-" }}</dd>
+{% endfor %}
+</dl>
+{% if workflow %}
+<div class="bg-white p-3 mt-3">
+  <h2 class="h6">Next step</h2>
+  {% for step in workflow %}
+  <form method="post" action="{{ step.url }}" class="mb-3">
+    {% csrf_token %}
+    <input type="hidden" name="expected_version" value="{{ step.version }}">
+    {% if step.field %}
+    <label class="form-label" for="f-{{ step.field }}">{{ step.field_label }}</label>
+    <textarea id="f-{{ step.field }}" name="{{ step.field }}" class="form-control mb-2" rows="2"></textarea>
+    {% endif %}
+    <button class="btn btn-sm btn-primary">{{ step.label }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">Users</h1>
+<table class="table table-sm bg-white">
+  <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for u in page.object_list %}
+    <tr>
+      <td><a href="{% url 'directory_user' u.pk %}">{{ u.get_full_name|default:u.username }}</a></td>
+      <td>{{ u.email }}</td>
+      <td>{{ u.get_role_display }}</td>
+      <td>{% if u.is_active %}Active{% else %}Deactivated{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No users.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<nav class="d-flex gap-2">
+  {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
+  <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next</a>{% endif %}
+</nav>
+{% endblock %}

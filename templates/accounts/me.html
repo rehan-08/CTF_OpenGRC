@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}My profile{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">My profile</h1>
+<dl class="row bg-white p-3">
+  <dt class="col-sm-3">Name</dt><dd class="col-sm-9">{{ profile.get_full_name|default:profile.username }}</dd>
+  <dt class="col-sm-3">Email</dt><dd class="col-sm-9">{{ profile.email }}</dd>
+  <dt class="col-sm-3">Role</dt><dd class="col-sm-9">{{ profile.get_role_display }}</dd>
+  <dt class="col-sm-3">Organization</dt><dd class="col-sm-9">{{ profile.organization.name }}</dd>
+</dl>
+{% endblock %}

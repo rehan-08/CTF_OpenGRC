@@ -2,10 +2,12 @@
 
 Rebuilds the demo data from scratch. Schema comes from migrations. This command
 only inserts rows, and the same seed always gives the same data.
+Audit records (risks, tests, issues) are not seeded: they would reveal the planted answers.
 """
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 
 from django.conf import settings
@@ -15,9 +17,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from core import seeding
-from core.models import Action, Control, Evidence, Invite, Organization, Project, User
+from audit.models import Action, ControlTest, Issue, Objective, Risk, Sample
+from core.models import Control, Evidence, Invite, Organization, Project, ProjectType, User
 
 TIME_BUDGET_SECONDS = 120
+DEMO_RATINGS = ["Low", "Medium", "High", "Critical"]
+DEMO_ROUNDS = ["Round 1", "Round 2"]
 
 
 class Command(BaseCommand):
@@ -57,15 +62,22 @@ class Command(BaseCommand):
 def _wipe_demo_data():
     """Remove only the demo organizations and their rows, children first."""
     orgs = Organization.objects.filter(slug__in=[seeding.KESTREL_SLUG, seeding.BLUE_HERON_SLUG])
+    # Audit rows first: they reference evidence and controls with PROTECT.
+    Action.all_objects.filter(organization__in=orgs).delete()
+    Issue.all_objects.filter(organization__in=orgs).delete()
+    Sample.all_objects.filter(organization__in=orgs).delete()
+    ControlTest.all_objects.filter(organization__in=orgs).delete()
+    Risk.all_objects.filter(organization__in=orgs).delete()
+    Objective.all_objects.filter(organization__in=orgs).delete()
     evidence = Evidence.all_objects.filter(organization__in=orgs)
     for item in evidence:
         if item.file:
             item.file.delete(save=False)
     evidence.delete()
-    Action.all_objects.filter(organization__in=orgs).delete()
     Invite.all_objects.filter(organization__in=orgs).delete()
     Control.all_objects.filter(organization__in=orgs).delete()
     Project.all_objects.filter(organization__in=orgs).delete()
+    ProjectType.all_objects.filter(organization__in=orgs).delete()
     User.objects.filter(organization__in=orgs).delete()
     orgs.delete()
 
@@ -73,11 +85,20 @@ def _wipe_demo_data():
 def _write_plan(plan, password_hash):
     for spec in plan.organizations:
         org = Organization.objects.create(id=spec.id, name=spec.name, slug=spec.slug)
+        project_type = ProjectType.objects.create(
+            id=uuid.uuid5(seeding.NAMESPACE, f"project-type:{spec.slug}"),
+            organization=org,
+            name="Audit",
+            code="audit",
+            control_label="Control",
+            rating_scale=DEMO_RATINGS,
+            testing_rounds=DEMO_ROUNDS,
+        )
         project = Project.objects.create(
             id=spec.project_id,
             organization=org,
             name=spec.project_name,
-            project_type=Project.ProjectType.AUDIT,
+            project_type=project_type,
             fiscal_year=2026,
         )
 
@@ -121,5 +142,10 @@ def _write_plan(plan, password_hash):
 
 def _write_answer_key(path: Path, plan):
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"seed": plan.seed, "generator": "seed_demo/1", "planted": list(plan.answer_key)}
+    payload = {"seed": plan.seed, "generator": "seed_demo/2", "planted": list(plan.answer_key)}
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    ai_dir = path.parent / "ai_cases"
+    ai_dir.mkdir(parents=True, exist_ok=True)
+    for case in plan.ai_cases:
+        (ai_dir / case.filename).write_bytes(case.content)

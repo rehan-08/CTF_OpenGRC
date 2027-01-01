@@ -1,0 +1,11 @@
+# Gitleaks allowlist. Only files that provably contain placeholders or test
+# fixtures are listed; everything else in the repository and its history must
+# stay secret-free or the CI scan fails.
+
+[allowlist]
+description = "Placeholder-only example env file and test fixtures with demo passwords."
+paths = [
+  '''^\.env\.example$''',
+  '''^accounts/tests/test_invites\.py$''',
+  '''^core/tests/test_view_rules\.py$''',
+]

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}My actions{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">My actions</h1>
+<table class="table table-sm bg-white">
+  <thead><tr><th>Action</th><th>Issue</th><th>Due</th><th>Status</th></tr></thead>
+  <tbody>
+  {% for a in actions %}
+    <tr>
+      <td><a href="{% url 'audit:action_detail' a.pk %}">{{ a.title }}</a>{% if a.is_overdue %} <span class="badge bg-danger">Overdue</span>{% endif %}</td>
+      <td>{{ a.issue.title }}</td>
+      <td>{{ a.due_date }}</td>
+      <td>{{ a.get_status_display }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">Nothing assigned to you.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
