@@ -94,3 +94,12 @@ def scoped_for_project(queryset, user, project_path):
     if user.role == User.Role.BUSINESS_USER or project_path is None:
         return queryset
     return queryset.filter(**{f"{project_path}__in": visible_projects(user)})
+
+
+def organization_queryset(model, organization_id):
+    """Live rows of one organization, for a verified machine caller with no user.
+
+    Used only after a signed request has been verified (integrations). It is still
+    the only place that filters by organization outside scoped_queryset (D4).
+    """
+    return model.objects.filter(organization_id=organization_id)

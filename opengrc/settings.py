@@ -212,3 +212,10 @@ if "testing" not in INSTALLED_APPS:
 for _app in ("planning", "datachecks"):
     if _app not in INSTALLED_APPS:
         INSTALLED_APPS += [_app]
+
+
+# API clients and signed integration requests.
+import os as _os  # noqa: E402
+API_CLIENT_KEY = _os.environ["API_CLIENT_KEY"]
+if "integrations" not in INSTALLED_APPS:
+    INSTALLED_APPS += ["integrations"]

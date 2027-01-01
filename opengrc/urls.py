@@ -39,3 +39,14 @@ urlpatterns += [
     path("directory/users/", directory_views.user_directory, name="directory_users"),
     path("directory/users/<int:pk>/", directory_views.user_detail, name="directory_user"),
 ]
+
+from audit import my_issues  # noqa: E402
+from integrations import views as integration_views  # noqa: E402
+urlpatterns += [
+    path("my-issues/", my_issues.my_issues, name="my_issues"),
+    path("api-clients/", integration_views.api_client_create, name="api_client_create"),
+    path("api-clients/list/", integration_views.api_client_list, name="api_client_list"),
+    path("api-clients/<uuid:pk>/secret-rotation/", integration_views.api_client_rotate, name="api_client_rotate"),
+    path("api-clients/<uuid:pk>/disable/", integration_views.api_client_disable, name="api_client_disable"),
+    path("integrations/controls/", integration_views.integration_controls, name="integration_controls"),
+]
