@@ -70,9 +70,27 @@ def project_role(user, project):
 
 
 def can_act_on_project(user, project, action):
-    """True if the user may do this action on this project (permission table + membership)."""
-    from core.permission_table import SEE_ALL_PROJECTS, project_role_allows
-    if user.role in SEE_ALL_PROJECTS and action in {"view_project", "edit_project", "manage_members"}:
+    """True if the user may do this action on this project.
+
+    Admins act as manager on every project of their organization (architecture 8.1).
+    Everyone else needs a membership whose project role allows the action.
+    """
+    from core.models import User
+    from core.permission_table import project_role_allows
+    if not _is_signed_in(user) or project.organization_id != user.organization_id:
+        return False
+    if user.role == User.Role.ADMIN:
         return True
     role = project_role(user, project)
     return role is not None and project_role_allows(role, action)
+
+
+def scoped_for_project(queryset, user, project_path):
+    """Keep only records whose project the user may see (T4). Business users are not
+    project members: their own views and services apply the owner rule."""
+    from core.models import User
+    if not _is_signed_in(user):
+        return queryset.none()
+    if user.role == User.Role.BUSINESS_USER or project_path is None:
+        return queryset
+    return queryset.filter(**{f"{project_path}__in": visible_projects(user)})

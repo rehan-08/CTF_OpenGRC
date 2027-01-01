@@ -58,7 +58,9 @@ class ProjectVisibilityTests(TestCase):
     def test_the_permission_table_is_read_from_one_place(self):
         self.assertFalse(project_role_allows("VIEWER", "publish_issue"))
         self.assertTrue(project_role_allows("MANAGER", "publish_issue"))
-        self.assertEqual(set(ACTIONS), set(ACTIONS))
+        self.assertEqual(ACTIONS["publish_issue"], {"MANAGER"})
+        self.assertEqual(ACTIONS["sign_reviewer"], {"MANAGER"})
+        self.assertEqual(ACTIONS["view_project"], {"MANAGER", "AUDITOR", "VIEWER"})
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -95,6 +97,8 @@ class MembershipServiceTests(TestCase):
                                            member=self.newcomer, role="VIEWER")
 
     def test_an_auditor_without_manager_role_cannot_add_members(self):
+        ProjectMember.objects.create(organization=self.org, project=self.project,
+                                     user=self.auditor, role="AUDITOR")
         with self.assertRaises(PermissionDenied):
             membership_services.add_member(self.auditor, project_pk=self.project.pk,
                                            member=self.newcomer, role="VIEWER")
