@@ -33,3 +33,9 @@ urlpatterns += [
 ]
 
 urlpatterns += [path("planning/", include("planning.urls"))]
+
+from accounts import directory_views  # noqa: E402
+urlpatterns += [
+    path("directory/users/", directory_views.user_directory, name="directory_users"),
+    path("directory/users/<int:pk>/", directory_views.user_detail, name="directory_user"),
+]

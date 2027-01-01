@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}User{% endblock %}
+{% block content %}
+<a href="{% url 'directory_users' %}">&larr; Users</a>
+<h1 class="h4 mt-2 mb-3">{% if limited %}{{ person.get_full_name|default:"User" }}{% else %}{{ person.get_full_name|default:person.email }}{% endif %}</h1>
+<dl class="row bg-white p-3">
+  <dt class="col-sm-3">Role</dt><dd class="col-sm-9">{{ person.get_role_display }}</dd>
+  {% if not limited %}
+  <dt class="col-sm-3">Email</dt><dd class="col-sm-9">{{ person.email }}</dd>
+  <dt class="col-sm-3">Status</dt><dd class="col-sm-9">{% if person.is_active %}Active{% else %}Deactivated{% endif %}</dd>
+  <dt class="col-sm-3">Organization</dt><dd class="col-sm-9">{{ person.organization.name }}</dd>
+  {% endif %}
+</dl>
+{% endblock %}
